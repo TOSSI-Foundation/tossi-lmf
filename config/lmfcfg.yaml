@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+#
+# TOSSI LMF configuration.
+
+# NF instance ID (UUID v4). Keep it fixed: the AMF uses its 16 octets as the
+# NGAP Routing ID towards the gNB (TS 38.413 clause 9.3.3.13).
+nfInstanceId: 6f1d2b9a-4c3e-4f7a-9b21-5d8e0c7a1f42
+# LMF identification (lmfInfo.lmfId, TS 29.572).
+lmfId: tossi-lmf-1
+nrfUri: http://nrf:8081
+heartbeatSeconds: 60
+
+sbi:
+  scheme: http
+  bindAddress: 0.0.0.0
+  port: 8000
+  # IPv4 address or FQDN put in the NF profile.
+  registerAddress: lmf
+  tls:
+    key: /etc/lmf/tls/lmf.key
+    pem: /etc/lmf/tls/lmf.pem
+
+plmnList:
+  - mcc: "001"
+    mnc: "01"
+
+positioning:
+  # Confidence (percent) given with an uncertainty ellipse from a cell radius.
+  ellipseConfidence: 68
+  # Upper bound for one DetermineLocation, in seconds.
+  maxResponseSeconds: 30
+  # NR E-CID with gNB measurements over NRPPa (TS 38.305 clause 8.9). Used
+  # when Cell ID misses the requested horizontal accuracy.
+  ecid:
+    enabled: true
+    # MeasurementQuantitiesValue names (TS 38.455 clause 9.2.6). Keep to the
+    # root values (cell-ID, angleOfArrival, timingAdvanceType1/2, rSRP, rSRQ)
+    # for OCUDU: it stops on the Rel-16 extension values (sS-RSRP, ...).
+    quantities: [cell-ID, rSRP]
+    # Log distance path loss model for RSRP ranging.
+    pathLossExponent: 3.5
+    pathLossAt1mDb: 43.3
+    shadowingDb: 8
+
+# Cell ID positioning: one entry per NR cell (TS 38.305 clause 4.3.1).
+cells:
+  - plmn: { mcc: "001", mnc: "01" }
+    # 36 bit NR cell identity, 9 hex digits. 00066c000 is the OCUDU test gNB
+    # in ran-test/gnb_zmq.yml (gnb_id 411 with 22 bits, cell 0).
+    nrCellId: "00066c000"
+    latitude: 52.520008
+    longitude: 13.404954
+    radius: 300             # coverage radius in metres
+    pci: 1                  # PCI and ARFCN find the cell in E-CID reports
+    arfcn: 368500
+    # ssbPowerDbm: 18       # ss-PBCH-BlockPower, for RSRP ranging
+    # altitude: 40
+    # altitudeUncertainty: 20
+
+logging:
+  level: info

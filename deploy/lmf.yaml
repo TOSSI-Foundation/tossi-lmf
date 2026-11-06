@@ -1,0 +1,119 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+#
+# TOSSI LMF in the core namespace. Edit the cells list to match the gNB cells
+# before applying: kubectl -n aether-5gc apply -f lmf.yaml
+# The LMF serves h2c and verifies the NRF and AMF (https) against the control
+# plane CA (secret 5g-control-plane-ca, key ca.crt). For an https server, put
+# a certificate signed by that CA in secret lmf-certs (deploy/lmf-cert.sh),
+# set scheme https with tls.key and tls.pem, and add the secret to the volume.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lmf
+  namespace: aether-5gc
+data:
+  lmfcfg.yaml: |
+    nfInstanceId: 6f1d2b9a-4c3e-4f7a-9b21-5d8e0c7a1f42
+    lmfId: tossi-lmf-1
+    nrfUri: https://nrf:29510
+    heartbeatSeconds: 60
+    sbi:
+      scheme: http
+      bindAddress: 0.0.0.0
+      port: 29572
+      registerAddress: lmf.aether-5gc.svc.cluster.local
+      tls:
+        ca: /etc/lmf/tls/ca.crt
+    plmnList:
+      - {mcc: "001", mnc: "01"}
+    positioning:
+      ellipseConfidence: 68
+      maxResponseSeconds: 30
+      ecid:
+        enabled: true
+        quantities: [cell-ID, rSRP]
+      # UL-TDOA (TS 38.305 clause 8.13). The lab has one TRP, which runs the
+      # NRPPa procedures end to end but cannot fix a position: a fix needs
+      # minTrps 3 or more time synchronised TRPs.
+      uplink:
+        enabled: true
+        minTrps: 1
+        granularity: 0
+    cells:
+      - plmn: {mcc: "001", mnc: "01"}
+        # OCUDU ZMQ test gNB (ran-test/gnb_zmq.yml): gnb_id 411, 22 bit
+        nrCellId: "00066c000"
+        latitude: 52.520008
+        longitude: 13.404954
+        radius: 300
+        pci: 1
+        arfcn: 368500
+        # ssbPowerDbm: 18
+    logging:
+      level: info
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lmf
+  namespace: aether-5gc
+  labels: {app: lmf}
+spec:
+  selector: {app: lmf}
+  ports:
+    - name: sbi
+      port: 29572
+      targetPort: sbi
+      protocol: TCP
+      appProtocol: kubernetes.io/h2c
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lmf
+  namespace: aether-5gc
+  labels: {app: lmf}
+spec:
+  replicas: 1
+  # One NF instance ID per LMF: never run the old and new pod together, or
+  # the old pod's NFDeregister on shutdown removes the new registration.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: lmf}
+  template:
+    metadata:
+      labels: {app: lmf}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+      containers:
+        - name: lmf
+          image: tossi/lmf:dev
+          imagePullPolicy: IfNotPresent
+          args: ["-cfg", "/etc/lmf/lmfcfg.yaml"]
+          ports:
+            - {name: sbi, containerPort: 29572}
+          readinessProbe:
+            tcpSocket: {port: sbi}
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/lmf/lmfcfg.yaml, subPath: lmfcfg.yaml, readOnly: true}
+            - {name: tls, mountPath: /etc/lmf/tls, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: lmf}
+        - name: tls
+          projected:
+            sources:
+              - secret:
+                  name: 5g-control-plane-ca
+                  items: [{key: ca.crt, path: ca.crt}]

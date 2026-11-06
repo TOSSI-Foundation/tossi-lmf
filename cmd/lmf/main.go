@@ -1,0 +1,102 @@
+// SPDX-FileCopyrightText: 2026 TOSSI Foundation
+// SPDX-License-Identifier: Apache-2.0
+
+// Command lmf runs the TOSSI Location Management Function.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/Shiva-Marshall/tossi-lmf/internal/amf"
+	"github.com/Shiva-Marshall/tossi-lmf/internal/config"
+	"github.com/Shiva-Marshall/tossi-lmf/internal/location"
+	"github.com/Shiva-Marshall/tossi-lmf/internal/nrf"
+	"github.com/Shiva-Marshall/tossi-lmf/internal/sbi"
+)
+
+func main() {
+	cfgPath := flag.String("cfg", "/etc/lmf/lmfcfg.yaml", "configuration file")
+	flag.Parse()
+	if err := run(*cfgPath); err != nil {
+		fmt.Fprintln(os.Stderr, "lmf:", err)
+		os.Exit(1)
+	}
+}
+
+func run(cfgPath string) error {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return err
+	}
+	log := newLogger(cfg.Logging.Level)
+	log.Info("starting TOSSI LMF", "nfInstanceId", cfg.NfInstanceID, "lmfId", cfg.LmfID, "apiRoot", cfg.ApiRoot(), "cells", len(cfg.Cells))
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	tlsConfig, err := sbi.ClientTLS(cfg.Sbi.TLS.CA)
+	if err != nil {
+		return err
+	}
+	client := sbi.NewClient(tlsConfig)
+	nrfClient := nrf.NewClient(cfg, client, log.With("part", "nrf"))
+	amfClient := amf.NewClient(client, nrfClient, cfg.NfInstanceID)
+	service := location.NewService(cfg, amfClient, log.With("part", "location"))
+
+	mux := http.NewServeMux()
+	service.Routes(mux)
+	server := sbi.NewServer(cfg.ListenAddress(), sbi.ProblemHandler(mux), log)
+
+	serveErr := make(chan error, 1)
+	go func() {
+		var err error
+		if cfg.Sbi.Scheme == "https" {
+			err = server.ListenAndServeTLS(cfg.Sbi.TLS.Pem, cfg.Sbi.TLS.Key)
+		} else {
+			err = server.ListenAndServe()
+		}
+		if !errors.Is(err, http.ErrServerClosed) {
+			serveErr <- err
+		}
+		close(serveErr)
+	}()
+
+	registered := make(chan struct{})
+	go func() {
+		nrfClient.Run(ctx)
+		close(registered)
+	}()
+
+	select {
+	case err := <-serveErr:
+		stop()
+		<-registered
+		return fmt.Errorf("SBI server: %w", err)
+	case <-ctx.Done():
+	}
+	log.Info("stopping")
+	unsubscribe, cancelUnsubscribe := context.WithTimeout(context.Background(), 3*time.Second)
+	service.Unsubscribe(unsubscribe)
+	cancelUnsubscribe()
+	<-registered // deregisters from the NRF
+	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return server.Shutdown(shutdown)
+}
+
+func newLogger(level string) *slog.Logger {
+	var l slog.Level
+	if err := l.UnmarshalText([]byte(level)); err != nil {
+		l = slog.LevelInfo
+	}
+	return slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: l}))
+}
