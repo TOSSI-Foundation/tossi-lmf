@@ -10,8 +10,10 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -57,6 +59,9 @@ func metres(lat1, lon1, lat2, lon2 float64) float64 {
 type fakeTRP struct {
 	trp      nrppa.TRP
 	lat, lon float64
+	// offsetNs is the TRP's receive delay, height its antenna height above
+	// the UE in metres.
+	offsetNs, height float64
 }
 
 type fakeGnb struct {
@@ -73,6 +78,10 @@ type uplinkAmf struct {
 	gnbs           []fakeGnb
 	ueLat, ueLon   float64
 	failMeasure    bool
+	noiseM         float64
+	rng            *rand.Rand
+	rounds         map[int]float64
+	measureCount   int
 	mu             sync.Mutex
 	ueProcedures   []int
 	nonUe          []int
@@ -211,6 +220,16 @@ func (f *uplinkAmf) nonUeTransfer(w http.ResponseWriter, r *http.Request) {
 // distance to each TRP.
 func (f *uplinkAmf) measure(node string, req *nrppa.MeasurementRequest) *nrppa.MeasurementResponse {
 	resp := &nrppa.MeasurementResponse{TransactionID: req.TransactionID, LMFMeasurementID: req.LMFMeasurementID, RANMeasurementID: 9}
+	// The UE sends each SRS at its own time: every round has its own offset
+	// (the gNBs of one round see the same one).
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	round := f.measureCount / len(f.gnbs) // each round asks every gNB once
+	f.measureCount++
+	if f.rounds[round] == 0 {
+		f.rounds[round] = 1e-6 + 4e-6*f.rng.Float64()
+	}
+	roundOffset := f.rounds[round]
 	for _, g := range f.gnbs {
 		if g.id != node {
 			continue
@@ -220,7 +239,8 @@ func (f *uplinkAmf) measure(node string, req *nrppa.MeasurementRequest) *nrppa.M
 				if t.trp.ID != id {
 					continue
 				}
-				tc := (2e-6 + metres(t.lat, t.lon, f.ueLat, f.ueLon)/299792458.0) / uplink.Tc
+				d := math.Hypot(metres(t.lat, t.lon, f.ueLat, f.ueLon), t.height) + f.noiseM*f.rng.NormFloat64()
+				tc := (roundOffset + t.offsetNs*1e-9 + d/299792458.0) / uplink.Tc
 				value := (int(math.Round(tc))+985024-1)>>0 + 1
 				resp.TRPs = append(resp.TRPs, nrppa.TRPMeasurement{TRPID: id, Results: []nrppa.TRPResult{
 					{Type: nrppa.MeasULRTOA, RTOA: &nrppa.TimingReport{K: 0, Value: value}, SFN: 1, Slot: 2, SCS: 15},
@@ -294,24 +314,43 @@ func twoGnbs(t *testing.T) []fakeGnb {
 
 func ptr[T any](v T) *T { return &v }
 
-func newUplinkService(t *testing.T, activation string, gnbs []fakeGnb, ueEast, ueNorth float64) (*Service, *httptest.Server, *uplinkAmf) {
+func newUplinkService(t *testing.T, activation string, gnbs []fakeGnb, ueEast, ueNorth float64, mutate ...func(*config.Config)) (*Service, *httptest.Server, *uplinkAmf) {
 	t.Helper()
 	c, err := config.Parse([]byte(strings.Replace(uplinkConfigYAML, "%ACTIVATION%", activation, 1)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &uplinkAmf{t: t, gnbs: gnbs}
+	for _, m := range mutate {
+		m(c)
+	}
+	f := &uplinkAmf{t: t, gnbs: gnbs, rng: rand.New(rand.NewPCG(1, 2)), rounds: map[int]float64{}}
 	f.ueLat, f.ueLon = offset(ueEast, ueNorth)
 	amfServer := httptest.NewServer(http.HandlerFunc(f.handler))
 	t.Cleanup(amfServer.Close)
 	client := amf.NewClient(amfServer.Client(), resolver{root: amfServer.URL}, c.NfInstanceID)
-	s := NewService(c, client, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := NewService(c, client, slog.New(slog.NewTextHandler(testLog(t), nil)))
 	mux := http.NewServeMux()
 	s.Routes(mux)
 	lmf := httptest.NewServer(mux)
 	t.Cleanup(lmf.Close)
 	f.lmfURL = lmf.URL
 	return s, lmf, f
+}
+
+// testLog is where the LMF logs in these tests: the file named by
+// UPLINK_TEST_LOG (appended), e.g. to try tools/rtoa-calibrate.py, else
+// nowhere.
+func testLog(t *testing.T) io.Writer {
+	path := os.Getenv("UPLINK_TEST_LOG")
+	if path == "" {
+		return io.Discard
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f
 }
 
 func TestULTDOAOverTwoGnbs(t *testing.T) {
@@ -417,5 +456,81 @@ func TestNoTRPAnswerIsRemembered(t *testing.T) {
 	}
 	if _, nonUe := f.procedures(); len(nonUe) != 1 || nonUe[0] != nrppa.ProcTRPInformationExchange {
 		t.Errorf("non UE associated procedures %v", nonUe)
+	}
+}
+
+func estimateError(t *testing.T, f *uplinkAmf, body map[string]any) float64 {
+	t.Helper()
+	lat, ok1 := get(body, "locationEstimate", "point", "lat").(float64)
+	lon, ok2 := get(body, "locationEstimate", "point", "lon").(float64)
+	if !ok1 || !ok2 {
+		t.Fatalf("no point in %v", body["locationEstimate"])
+	}
+	return metres(lat, lon, f.ueLat, f.ueLon)
+}
+
+// The TRP of cell 000066c00 has 150 ns (45 m) more receive delay than the
+// others: without calibration the fix is far off, with rtoaOffsetNs it is
+// not.
+func TestULTDOATimingCalibration(t *testing.T) {
+	gnbs := twoGnbs(t)
+	gnbs[0].trps[0].offsetNs = 150
+	_, srv, f := newUplinkService(t, "none", gnbs, 260, 330)
+	_, body := post(t, srv.URL+DetermineLocation, sbi.ContentJSON, ecidInput(t, 20, nil))
+	if d := estimateError(t, f, body); d < 15 {
+		t.Fatalf("uncalibrated fix only %.1f m off", d)
+	}
+	_, srv, f = newUplinkService(t, "none", gnbs, 260, 330, func(c *config.Config) { c.Cells[0].RTOAOffsetNs = 150 })
+	_, body = post(t, srv.URL+DetermineLocation, sbi.ContentJSON, ecidInput(t, 20, nil))
+	if d := estimateError(t, f, body); d > 2 {
+		t.Errorf("calibrated fix %.1f m off", d)
+	}
+}
+
+// Five rounds against 6 m noise per measurement: each round goes to both
+// gNBs, and the combined fix beats a single round.
+func TestULTDOASamplesCombineRounds(t *testing.T) {
+	var single, combined float64
+	for run := range 20 {
+		_, srv, f := newUplinkService(t, "none", twoGnbs(t), 260, 330)
+		f.noiseM, f.rng = 6, rand.New(rand.NewPCG(uint64(run), 7))
+		_, body := post(t, srv.URL+DetermineLocation, sbi.ContentJSON, ecidInput(t, 20, nil))
+		single += estimateError(t, f, body)
+
+		_, srv, f = newUplinkService(t, "none", twoGnbs(t), 260, 330, func(c *config.Config) { c.Positioning.Uplink.Samples = 5 })
+		f.noiseM, f.rng = 6, rand.New(rand.NewPCG(uint64(run), 7))
+		_, body = post(t, srv.URL+DetermineLocation, sbi.ContentJSON, ecidInput(t, 20, nil))
+		combined += estimateError(t, f, body)
+		if _, nonUe := f.procedures(); len(nonUe) != 1+5*2 {
+			t.Fatalf("non UE associated procedures %v", nonUe)
+		}
+	}
+	if combined > 0.7*single {
+		t.Errorf("mean error %.1f m with 5 rounds, %.1f m with one", combined/20, single/20)
+	}
+}
+
+// Antennas 40 m above the UE: with antennaAltitude and ueAltitude the
+// distances are 3D.
+func TestULTDOAAntennaHeights(t *testing.T) {
+	gnbs := twoGnbs(t)
+	for i := range gnbs {
+		for j := range gnbs[i].trps {
+			gnbs[i].trps[j].height = 40
+		}
+	}
+	heights := func(c *config.Config) {
+		ue, antenna := 35.0, 75.0
+		c.Positioning.Uplink.UEAltitude = &ue
+		for i := range c.Cells {
+			c.Cells[i].AntennaAltitude = &antenna
+		}
+	}
+	// TRP 2 of gNB 2 gives its own position: its altitude counts.
+	gnbs[1].trps[1].trp.Position.Altitude = 75
+	_, srv, f := newUplinkService(t, "none", gnbs, 120, 150, heights)
+	_, body := post(t, srv.URL+DetermineLocation, sbi.ContentJSON, ecidInput(t, 20, nil))
+	if d := estimateError(t, f, body); d > 2 {
+		t.Errorf("3D fix %.1f m off", d)
 	}
 }

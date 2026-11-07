@@ -40,7 +40,7 @@ plmnList: [{mcc: "001", mnc: "01"}]
 	}
 	u := c.Positioning.Uplink
 	if u.Enabled || u.MinTRPs != DefaultMinTRPs || u.Activation != ActivationNone || u.TimeoutSeconds != DefaultUplinkTimeout ||
-		u.TimingSigma != DefaultTimingSigma || u.AngleSigma != DefaultAngleSigma || u.TRPRefreshSeconds != DefaultTRPRefreshSeconds {
+		u.TimingSigma != DefaultTimingSigma || u.Samples != 1 || u.UEAltitude != nil || u.AngleSigma != DefaultAngleSigma || u.TRPRefreshSeconds != DefaultTRPRefreshSeconds {
 		t.Fatalf("uplink defaults not applied: %+v", u)
 	}
 }
@@ -62,6 +62,7 @@ func TestInvalidConfigsAreRejected(t *testing.T) {
 		"is not 0..5":    base + "positioning: {uplink: {granularity: 6}}\n",
 		"semipersistent": base + "positioning: {uplink: {activation: always}}\n",
 		"Id 16 is not":   base + "positioning: {uplink: {srsResourceSetId: 16}}\n",
+		"samples 21":     base + "positioning: {uplink: {samples: 21}}\n",
 		"must not be ne": base + "cells: [{plmn: {mcc: \"001\", mnc: \"01\"}, nrCellId: \"000066c00\", latitude: 1, longitude: 1, radius: 5, altitudeUncertainty: -1}]\n",
 	}
 	for want, raw := range cases {

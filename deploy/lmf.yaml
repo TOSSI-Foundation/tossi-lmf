@@ -40,6 +40,8 @@ data:
         enabled: true
         minTrps: 1
         granularity: 0
+        samples: 1             # measurement rounds per request, combined
+        # ueAltitude: 36.5     # assumed UE altitude (m, WGS 84) for 3D ranges
     cells:
       - plmn: {mcc: "001", mnc: "01"}
         # OCUDU ZMQ test gNB (ran-test/gnb_zmq.yml): gnb_id 411, 22 bit
@@ -49,6 +51,8 @@ data:
         radius: 300
         pci: 1
         arfcn: 368500
+        # antennaAltitude: 60  # receive antenna altitude (m, WGS 84)
+        # rtoaOffsetNs: 0      # TRP timing calibration (tools/rtoa-calibrate.py)
         # ssbPowerDbm: 18
     logging:
       level: info

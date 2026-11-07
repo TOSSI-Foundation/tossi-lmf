@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -87,8 +89,14 @@ type placedTRP struct {
 	node      models.GlobalRanNodeId
 	trp       nrppa.TRP
 	lat, lon  float64
-	cellRange float64 // cell radius in metres, for single bearing sectors
+	alt       *float64 // antenna altitude in metres, when known
+	cellRange float64  // cell radius in metres, for single bearing sectors
+	cellID    string   // configured NR cell identity, for logs
+	offsetNs  float64  // receive timing calibration
 }
+
+// key names the TRP among all gNBs.
+func (p placedTRP) key() string { return nodeKey(&p.node) + "/" + strconv.Itoa(p.trp.ID) }
 
 // trpTable holds the TRP information of the gNBs, per AMF.
 type trpTable struct {
@@ -199,15 +207,23 @@ func (s *Service) locateUplink(session *Session) (gad.Estimate, models.Positioni
 		}
 		defer s.deactivateSRS(transfer)
 	}
-	results, err := s.measureTRPs(ctx, session.AmfInstanceID, trps, info)
-	if err != nil {
-		return gad.Estimate{}, "", err
+	var rounds [][]trpResult
+	for round := range cfg.Samples {
+		results, measErr := s.measureTRPs(ctx, session.AmfInstanceID, trps, info)
+		if measErr != nil {
+			if round == 0 {
+				return gad.Estimate{}, "", measErr
+			}
+			log.Info("measurement round failed, using the rounds done", "rounds", round, "err", measErr)
+			break
+		}
+		rounds = append(rounds, results)
 	}
-	obs := s.observations(log, results)
-	est, tdoaErr := uplink.TDOA(obs, s.cfg.Positioning.EllipseConfidence)
+	obs, keys := s.observations(log, rounds)
+	fit, tdoaErr := uplink.TDOAFit(obs, s.cfg.Positioning.EllipseConfidence)
 	if tdoaErr == nil {
-		log.Info("UL-TDOA estimate", "trps", countRTOA(obs))
-		return est, models.POSITIONINGMETHOD_UL_TDOA, nil
+		s.logFit(log, obs, keys, fit, len(rounds))
+		return fit.Estimate, models.POSITIONINGMETHOD_UL_TDOA, nil
 	}
 	if !cfg.AoA {
 		return gad.Estimate{}, "", fmt.Errorf("UL-TDOA with %d UL-RTOA results: %w", countRTOA(obs), tdoaErr)
@@ -216,7 +232,7 @@ func (s *Service) locateUplink(session *Session) (gad.Estimate, models.Positioni
 	for _, t := range trps {
 		radius = math.Max(radius, t.cellRange)
 	}
-	est, err = uplink.AoA(obs, radius, s.cfg.Positioning.EllipseConfidence)
+	est, err := uplink.AoA(obs, radius, s.cfg.Positioning.EllipseConfidence)
 	if err != nil {
 		return gad.Estimate{}, "", fmt.Errorf("UL-TDOA with %d and UL-AoA: %w", countRTOA(obs), err)
 	}
@@ -341,7 +357,8 @@ func (s *Service) placeTRPs(in Nrppa) []placedTRP {
 			cell := s.cellOfTRP(t)
 			switch {
 			case t.Position != nil:
-				p.lat, p.lon = t.Position.Latitude, t.Position.Longitude
+				alt := t.Position.Altitude
+				p.lat, p.lon, p.alt = t.Position.Latitude, t.Position.Longitude, &alt
 			case cell != nil:
 				p.lat, p.lon = cell.Latitude, cell.Longitude
 			default:
@@ -349,7 +366,10 @@ func (s *Service) placeTRPs(in Nrppa) []placedTRP {
 				continue
 			}
 			if cell != nil {
-				p.cellRange = cell.Radius
+				p.cellRange, p.cellID, p.offsetNs = cell.Radius, cell.NrCellID, cell.RTOAOffsetNs
+				if cell.AntennaAltitude != nil {
+					p.alt = cell.AntennaAltitude
+				}
 			}
 			out = append(out, p)
 		}
@@ -634,47 +654,123 @@ func (s *Service) measureNode(ctx context.Context, amfID string, trps []placedTR
 	}
 }
 
-// observations turns the measurement results into solver input.
-func (s *Service) observations(log *slog.Logger, results []trpResult) []uplink.Observation {
+// trpObservation is one TRP's solver input with what the logs show.
+type trpObservation struct {
+	trp   placedTRP
+	rawNs float64 // centred UL-RTOA before calibration, NaN without RTOA
+}
+
+// observations turns the measurement rounds into solver input: UL-RTOA
+// corrected by the TRP calibration and combined over the rounds, the
+// circular mean of the angles of arrival, and the antenna height above the
+// UE when both altitudes are known.
+func (s *Service) observations(log *slog.Logger, rounds [][]trpResult) ([]uplink.Observation, []trpObservation) {
 	cfg := s.cfg.Positioning.Uplink
-	out := make([]uplink.Observation, 0, len(results))
-	for _, r := range results {
-		o := uplink.Observation{Latitude: r.trp.lat, Longitude: r.trp.lon, TimingSigma: cfg.TimingSigma, AngleSigma: cfg.AngleSigma}
-		for _, res := range r.meas.Results {
-			switch {
-			case res.Type == nrppa.MeasULRTOA && res.RTOA != nil:
-				t, ok := uplink.RTOASeconds(res.RTOA.K, res.RTOA.Value)
-				if !ok {
-					continue
-				}
-				o.RTOA = &t
-				if res.Quality != nil && res.Quality.Timing && res.Quality.Uncertainty() > 0 {
-					o.TimingSigma = res.Quality.Uncertainty()
-				}
-			case res.Type == nrppa.MeasULAoA && res.AoA != nil:
-				var alpha *int
-				if res.AoA.LCS != nil {
-					alpha = &res.AoA.LCS.Alpha
-				}
-				b := uplink.Bearing(res.AoA.Azimuth, alpha)
-				o.Bearing = &b
-				if res.Quality != nil && !res.Quality.Timing && res.Quality.Uncertainty() > 0 {
-					o.AngleSigma = res.Quality.Uncertainty()
+	type acc struct {
+		trp          placedTRP
+		sigma        float64
+		sin, cos     float64
+		bearings     int
+		angleSigma   float64
+		measurements int
+	}
+	byKey := map[string]*acc{}
+	var order []string
+	calibrated := make([]map[string]float64, 0, len(rounds))
+	raw := make([]map[string]float64, 0, len(rounds))
+	for k, round := range rounds {
+		cal, unc := map[string]float64{}, map[string]float64{}
+		for _, r := range round {
+			key := r.trp.key()
+			a := byKey[key]
+			if a == nil {
+				a = &acc{trp: r.trp, sigma: cfg.TimingSigma, angleSigma: cfg.AngleSigma}
+				byKey[key] = a
+				order = append(order, key)
+			}
+			a.measurements++
+			for _, res := range r.meas.Results {
+				switch {
+				case res.Type == nrppa.MeasULRTOA && res.RTOA != nil:
+					t, ok := uplink.RTOASeconds(res.RTOA.K, res.RTOA.Value)
+					if !ok {
+						continue
+					}
+					unc[key] = t
+					cal[key] = t - r.trp.offsetNs*1e-9
+					if res.Quality != nil && res.Quality.Timing && res.Quality.Uncertainty() > 0 {
+						a.sigma = res.Quality.Uncertainty()
+					}
+					log.Debug("UL-RTOA", "round", k, "trp", key, "nrCellId", r.trp.cellID, "rtoaNs", t*1e9, "sfn", res.SFN, "slot", res.Slot)
+				case res.Type == nrppa.MeasULAoA && res.AoA != nil:
+					var alpha *int
+					if res.AoA.LCS != nil {
+						alpha = &res.AoA.LCS.Alpha
+					}
+					b := uplink.Bearing(res.AoA.Azimuth, alpha) * math.Pi / 180
+					a.sin += math.Sin(b)
+					a.cos += math.Cos(b)
+					a.bearings++
+					if res.Quality != nil && !res.Quality.Timing && res.Quality.Uncertainty() > 0 {
+						a.angleSigma = res.Quality.Uncertainty()
+					}
 				}
 			}
 		}
-		log.Info("TRP measured", "ranNode", nodeKey(&r.trp.node), "trpId", r.trp.trp.ID, "results", len(r.meas.Results),
-			"rtoaSeconds", deref(o.RTOA), "bearing", deref(o.Bearing))
-		if o.RTOA != nil || o.Bearing != nil {
-			out = append(out, o)
-		}
+		calibrated = append(calibrated, cal)
+		raw = append(raw, unc)
 	}
-	return out
+	rtoa, n := uplink.CombineRounds(calibrated)
+	rawCombined, _ := uplink.CombineRounds(raw)
+	var (
+		out  []uplink.Observation
+		keys []trpObservation
+	)
+	for _, key := range order {
+		a := byKey[key]
+		o := uplink.Observation{Latitude: a.trp.lat, Longitude: a.trp.lon, AngleSigma: a.angleSigma}
+		if v, ok := rtoa[key]; ok {
+			o.RTOA = &v
+			o.TimingSigma = a.sigma / math.Sqrt(float64(n))
+		}
+		if a.bearings > 0 {
+			b := math.Mod(math.Atan2(a.sin, a.cos)*180/math.Pi+360, 360)
+			o.Bearing = &b
+		}
+		if a.trp.alt != nil && cfg.UEAltitude != nil {
+			o.Height = *a.trp.alt - *cfg.UEAltitude
+		}
+		if o.RTOA == nil && o.Bearing == nil {
+			log.Info("TRP gave no usable result", "trp", key, "measurements", a.measurements)
+			continue
+		}
+		rawNs := math.NaN()
+		if v, ok := rawCombined[key]; ok {
+			rawNs = v * 1e9
+		}
+		out = append(out, o)
+		keys = append(keys, trpObservation{trp: a.trp, rawNs: rawNs})
+	}
+	return out, keys
 }
 
-func deref(v *float64) any {
-	if v == nil {
-		return nil
+// logFit logs a UL-TDOA solution with every TRP's values: enough to judge
+// the fit and to calibrate the TRPs (tools/rtoa-calibrate.py reads these
+// lines).
+func (s *Service) logFit(log *slog.Logger, obs []uplink.Observation, keys []trpObservation, fit uplink.Fit, rounds int) {
+	for i, o := range obs {
+		if o.RTOA == nil {
+			continue
+		}
+		t := keys[i].trp
+		alt := math.NaN()
+		if t.alt != nil {
+			alt = *t.alt
+		}
+		log.Info("UL-TDOA TRP", "trp", t.key(), "nrCellId", t.cellID, "lat", t.lat, "lon", t.lon, "alt", alt,
+			"rawNs", keys[i].rawNs, "offsetNs", t.offsetNs, "sigmaM", o.TimingSigma,
+			"residualM", fit.Residuals[i], "dropped", slices.Contains(fit.Dropped, i))
 	}
-	return *v
+	log.Info("UL-TDOA estimate", "trps", countRTOA(obs), "dropped", len(fit.Dropped), "rounds", rounds,
+		"rms", fit.RMS, "sigmaM", fit.Sigma, "lat", fit.Estimate.Latitude, "lon", fit.Estimate.Longitude)
 }

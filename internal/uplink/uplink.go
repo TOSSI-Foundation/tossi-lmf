@@ -9,6 +9,7 @@ package uplink
 import (
 	"errors"
 	"math"
+	"slices"
 
 	"github.com/Shiva-Marshall/tossi-lmf/internal/gad"
 )
@@ -74,6 +75,9 @@ type Observation struct {
 	Bearing *float64
 	// AngleSigma is the standard deviation of Bearing in degrees.
 	AngleSigma float64
+	// Height is the TRP antenna height above the UE in metres, used in the
+	// UL-TDOA distances; 0 solves in 2D.
+	Height float64
 }
 
 // Errors.
@@ -132,39 +136,124 @@ func (m sym2) maxEigen() float64 {
 	return t/2 + math.Sqrt(math.Max(t*t/4-det, 0))
 }
 
-// TDOA solves the UE position from three or more UL-RTOA measurements: the
-// arrival times differ by the distances to the TRPs, with the UE
-// transmission time unknown. It is a weighted Gauss-Newton fit of the
-// position and the common time offset in a local plane (2D), started from
-// the TRP centroid and from each TRP. The uncertainty circle comes from the
-// covariance of the fit at the given confidence.
+// Fit is a UL-TDOA solution with what it is based on.
+type Fit struct {
+	Estimate gad.Estimate
+	// Residuals are the range residuals in metres, by observation index;
+	// NaN for an observation without RTOA or dropped as an outlier.
+	Residuals []float64
+	// Dropped are the indexes of observations rejected as outliers.
+	Dropped []int
+	// RMS is the root mean square of the residuals over their standard
+	// deviations; near 1 when the sigmas are right.
+	RMS float64
+	// Sigma is the largest horizontal standard deviation in metres.
+	Sigma float64
+}
+
+// Outlier rejection: with at least minForRejection TRPs, the TRP with the
+// largest residual beyond outlierZ standard deviations is dropped and the
+// fit redone, as long as minForRejection - 1 TRPs remain. A blocked line of
+// sight (NLOS) makes one TRP's arrival late; this keeps it from pulling the
+// fix.
+const (
+	minForRejection = 5
+	outlierZ        = 3.0
+)
+
+// TDOA solves the UE position from three or more UL-RTOA measurements; see
+// TDOAFit.
 func TDOA(obs []Observation, confidence int32) (gad.Estimate, error) {
-	var use []Observation
-	for _, o := range obs {
+	f, err := TDOAFit(obs, confidence)
+	return f.Estimate, err
+}
+
+// TDOAFit solves the UE position from three or more UL-RTOA measurements:
+// the arrival times differ by the distances to the TRPs, with the UE
+// transmission time unknown. It is a weighted Gauss-Newton fit of the
+// horizontal position and the common time offset in a local plane, started
+// from the TRP centroid and from each TRP. Distances include each TRP's
+// Height above the UE, so they are 3D when heights are known. The
+// uncertainty circle comes from the covariance of the fit at the given
+// confidence. Outliers are rejected as described above.
+func TDOAFit(obs []Observation, confidence int32) (Fit, error) {
+	var active []int
+	for i, o := range obs {
 		if o.RTOA != nil {
-			use = append(use, o)
+			active = append(active, i)
 		}
 	}
-	if len(use) < 3 {
-		return gad.Estimate{}, ErrTooFew
+	if len(active) < 3 {
+		return Fit{}, ErrTooFew
+	}
+	var dropped []int
+	for {
+		f, err := solveTDOA(obs, active)
+		if err != nil {
+			return Fit{}, err
+		}
+		worst, worstZ := -1, 0.0
+		var sum float64
+		for _, i := range active {
+			z := f.res[i] / sigmaOf(obs[i])
+			sum += z * z
+			if math.Abs(z) > worstZ {
+				worst, worstZ = i, math.Abs(z)
+			}
+		}
+		if len(active) >= minForRejection && worstZ > outlierZ {
+			dropped = append(dropped, worst)
+			active = slices.DeleteFunc(active, func(i int) bool { return i == worst })
+			continue
+		}
+		residuals := make([]float64, len(obs))
+		for i := range residuals {
+			residuals[i] = math.NaN()
+		}
+		for _, i := range active {
+			residuals[i] = f.res[i]
+		}
+		lat, lon := f.p.latLon(f.x, f.y)
+		sigma := math.Sqrt(f.cov.maxEigen())
+		return Fit{
+			Estimate:  gad.Estimate{Latitude: lat, Longitude: lon, Horizontal: radiusFor(sigma, confidence), Confidence: confidence},
+			Residuals: residuals, Dropped: dropped, RMS: math.Sqrt(sum / float64(len(active))), Sigma: sigma,
+		}, nil
+	}
+}
+
+func sigmaOf(o Observation) float64 { return math.Max(o.TimingSigma, 0.1) }
+
+type tdoaSolution struct {
+	p          plane
+	x, y, cost float64
+	cov        sym2
+	res        map[int]float64
+}
+
+// solveTDOA fits the observations listed in idx.
+func solveTDOA(obs []Observation, idx []int) (tdoaSolution, error) {
+	use := make([]Observation, len(idx))
+	for k, i := range idx {
+		use[k] = obs[i]
 	}
 	p := newPlane(use)
 	n := len(use)
-	xs, ys, rs, ws := make([]float64, n), make([]float64, n), make([]float64, n), make([]float64, n)
+	xs, ys, hs, rs, ws := make([]float64, n), make([]float64, n), make([]float64, n), make([]float64, n), make([]float64, n)
 	for i, o := range use {
 		xs[i], ys[i] = p.xy(o.Latitude, o.Longitude)
+		hs[i] = o.Height
 		rs[i] = *o.RTOA * speedOfLight
-		s := math.Max(o.TimingSigma, 0.1)
+		s := sigmaOf(o)
 		ws[i] = 1 / (s * s)
 	}
-	type fit struct {
-		x, y, cost float64
-		cov        sym2
+	dist := func(x, y float64, i int) float64 {
+		return math.Sqrt((x-xs[i])*(x-xs[i]) + (y-ys[i])*(y-ys[i]) + hs[i]*hs[i])
 	}
-	solve := func(x, y float64) (fit, bool) {
+	solve := func(x, y float64) (tdoaSolution, bool) {
 		var b float64
 		for i := range n {
-			b += rs[i] - math.Hypot(x-xs[i], y-ys[i])
+			b += rs[i] - dist(x, y, i)
 		}
 		b /= float64(n)
 		for range maxIterations {
@@ -172,7 +261,7 @@ func TDOA(obs []Observation, confidence int32) (gad.Estimate, error) {
 			var h [3][3]float64
 			var g [3]float64
 			for i := range n {
-				d := math.Max(math.Hypot(x-xs[i], y-ys[i]), 1e-6)
+				d := math.Max(dist(x, y, i), 1e-6)
 				j := [3]float64{(x - xs[i]) / d, (y - ys[i]) / d, 1}
 				res := rs[i] - (d + b)
 				for a := range 3 {
@@ -184,7 +273,7 @@ func TDOA(obs []Observation, confidence int32) (gad.Estimate, error) {
 			}
 			inv, ok := invert3(h)
 			if !ok {
-				return fit{}, false
+				return tdoaSolution{}, false
 			}
 			var step [3]float64
 			for a := range 3 {
@@ -194,17 +283,18 @@ func TDOA(obs []Observation, confidence int32) (gad.Estimate, error) {
 			}
 			x, y, b = x+step[0], y+step[1], b+step[2]
 			if math.Hypot(step[0], step[1]) < stepTolerance {
-				var cost float64
+				sol := tdoaSolution{p: p, x: x, y: y, cov: sym2{inv[0][0], inv[0][1], inv[1][1]}, res: map[int]float64{}}
 				for i := range n {
-					res := rs[i] - (math.Hypot(x-xs[i], y-ys[i]) + b)
-					cost += ws[i] * res * res
+					res := rs[i] - (dist(x, y, i) + b)
+					sol.cost += ws[i] * res * res
+					sol.res[idx[i]] = res
 				}
-				return fit{x: x, y: y, cost: cost, cov: sym2{inv[0][0], inv[0][1], inv[1][1]}}, true
+				return sol, true
 			}
 		}
-		return fit{}, false
+		return tdoaSolution{}, false
 	}
-	var best *fit
+	var best *tdoaSolution
 	starts := [][2]float64{{0, 0}}
 	for i := range n {
 		starts = append(starts, [2]float64{xs[i] / 2, ys[i] / 2})
@@ -221,11 +311,49 @@ func TDOA(obs []Observation, confidence int32) (gad.Estimate, error) {
 		}
 	}
 	if best == nil {
-		return gad.Estimate{}, ErrNoConvergence
+		return tdoaSolution{}, ErrNoConvergence
 	}
-	lat, lon := p.latLon(best.x, best.y)
-	sigma := math.Sqrt(best.cov.maxEigen())
-	return gad.Estimate{Latitude: lat, Longitude: lon, Horizontal: radiusFor(sigma, confidence), Confidence: confidence}, nil
+	return *best, nil
+}
+
+// CombineRounds merges UL-RTOA rounds into one set. In every round the UE
+// sends at its own unknown time, so a round's values share an offset: each
+// round is centred on its mean over the TRPs measured in every round, and
+// the centred values are averaged per TRP. TRPs missing from any round are
+// left out. The result has the standard deviation of one round divided by
+// the square root of the number of rounds.
+func CombineRounds(rounds []map[string]float64) (map[string]float64, int) {
+	if len(rounds) == 0 {
+		return nil, 0
+	}
+	var common []string
+	for key := range rounds[0] {
+		inAll := true
+		for _, r := range rounds[1:] {
+			if _, ok := r[key]; !ok {
+				inAll = false
+				break
+			}
+		}
+		if inAll {
+			common = append(common, key)
+		}
+	}
+	out := make(map[string]float64, len(common))
+	if len(common) == 0 {
+		return out, len(rounds)
+	}
+	for _, r := range rounds {
+		var mean float64
+		for _, key := range common {
+			mean += r[key]
+		}
+		mean /= float64(len(common))
+		for _, key := range common {
+			out[key] += (r[key] - mean) / float64(len(rounds))
+		}
+	}
+	return out, len(rounds)
 }
 
 func invert3(m [3][3]float64) ([3][3]float64, bool) {

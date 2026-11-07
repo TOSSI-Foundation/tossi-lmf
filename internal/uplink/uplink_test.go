@@ -211,3 +211,94 @@ func TestAoASingleBearingIsASector(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+// Antennas 30 m above the UE: a 2D fit is biased at short range, the 3D
+// distances are not.
+func TestTDOAWithAntennaHeights(t *testing.T) {
+	rng := rand.New(rand.NewPCG(11, 12))
+	trps := [][2]float64{{0, 0}, {300, 0}, {0, 300}, {300, 300}}
+	ueLat, ueLon := site(60, 90)
+	obs := rtoaObservations(trps, ueLat, ueLon, 1e-6, 0, rng)
+	for i := range obs {
+		d := distance(obs[i].Latitude, obs[i].Longitude, ueLat, ueLon)
+		*obs[i].RTOA = 1e-6 + math.Hypot(d, 30)/speedOfLight
+	}
+	flat, err := TDOA(obs, 68)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range obs {
+		obs[i].Height = 30
+	}
+	est, err := TDOA(obs, 68)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := distance(est.Latitude, est.Longitude, ueLat, ueLon); d > 0.5 {
+		t.Errorf("3D fit %.2f m off", d)
+	}
+	if d := distance(flat.Latitude, flat.Longitude, ueLat, ueLon); d < 1 {
+		t.Errorf("2D fit only %.2f m off: the test does not show the height effect", d)
+	}
+}
+
+// One TRP sees the UE through a wall: its arrival is 60 m late. With six
+// TRPs it is found and dropped.
+func TestTDOARejectsNLOSOutlier(t *testing.T) {
+	rng := rand.New(rand.NewPCG(13, 14))
+	trps := [][2]float64{{0, 0}, {600, 0}, {0, 600}, {600, 600}, {300, -200}, {-200, 300}}
+	ueLat, ueLon := site(250, 280)
+	obs := rtoaObservations(trps, ueLat, ueLon, 2e-6, 1, rng)
+	*obs[3].RTOA += 60 / speedOfLight
+	fit, err := TDOAFit(obs, 68)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fit.Dropped) != 1 || fit.Dropped[0] != 3 || !math.IsNaN(fit.Residuals[3]) {
+		t.Fatalf("dropped %v residuals %v", fit.Dropped, fit.Residuals)
+	}
+	if d := distance(fit.Estimate.Latitude, fit.Estimate.Longitude, ueLat, ueLon); d > 5 {
+		t.Errorf("%.2f m off", d)
+	}
+	if fit.RMS > 3 {
+		t.Errorf("RMS %.2f after rejection", fit.RMS)
+	}
+	// With four TRPs nothing can be told apart: nothing is dropped.
+	fit, err = TDOAFit(obs[:4], 68)
+	if err != nil || len(fit.Dropped) != 0 {
+		t.Errorf("four TRPs: dropped %v err %v", fit.Dropped, err)
+	}
+}
+
+func TestCombineRounds(t *testing.T) {
+	// True ranges 0, 100, 250 m; every round adds its own UE offset and
+	// 3 m noise; TRP "d" is missing from one round.
+	rng := rand.New(rand.NewPCG(15, 16))
+	truth := map[string]float64{"a": 0, "b": 100, "c": 250}
+	var rounds []map[string]float64
+	for k := range 50 {
+		offset := 1000 * rng.Float64()
+		r := map[string]float64{}
+		for key, v := range truth {
+			r[key] = v + offset + 3*rng.NormFloat64()
+		}
+		if k != 7 {
+			r["d"] = 42 + offset
+		}
+		rounds = append(rounds, r)
+	}
+	got, n := CombineRounds(rounds)
+	if n != 50 || len(got) != 3 {
+		t.Fatalf("%d rounds, %v", n, got)
+	}
+	// Differences survive, the noise drops by sqrt(50).
+	if d := got["b"] - got["a"]; math.Abs(d-100) > 2 {
+		t.Errorf("b - a = %.2f", d)
+	}
+	if d := got["c"] - got["a"]; math.Abs(d-250) > 2 {
+		t.Errorf("c - a = %.2f", d)
+	}
+	if got, _ := CombineRounds(nil); got != nil {
+		t.Error("no rounds gave values")
+	}
+}

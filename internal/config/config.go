@@ -111,7 +111,19 @@ type Uplink struct {
 	// TRPRefreshSeconds is how long TRP information from the gNBs is
 	// reused. Default 600.
 	TRPRefreshSeconds int `yaml:"trpRefreshSeconds"`
+	// Samples is the number of measurement rounds per request (on demand
+	// MEASUREMENT REQUESTs one after the other); their UL-RTOA values are
+	// combined, which lowers the noise by the square root of the count.
+	// Default 1, at most 20.
+	Samples int `yaml:"samples"`
+	// UEAltitude is the altitude assumed for the UE in metres above the
+	// WGS 84 ellipsoid (e.g. ground level plus 1.5 m). With the cells'
+	// antennaAltitude it makes UL-TDOA distances 3D. Optional.
+	UEAltitude *float64 `yaml:"ueAltitude"`
 }
+
+// MaxSamples bounds positioning.uplink.samples.
+const MaxSamples = 20
 
 // SRS activation choices.
 const (
@@ -159,6 +171,12 @@ func (u *Uplink) complete() []error {
 	if u.TRPRefreshSeconds <= 0 {
 		u.TRPRefreshSeconds = DefaultTRPRefreshSeconds
 	}
+	switch {
+	case u.Samples == 0:
+		u.Samples = 1
+	case u.Samples < 0 || u.Samples > MaxSamples:
+		errs = append(errs, fmt.Errorf("positioning.uplink.samples %d is not 1..%d", u.Samples, MaxSamples))
+	}
 	return errs
 }
 
@@ -204,6 +222,15 @@ type Cell struct {
 	// SSBPowerDbm is the SS/PBCH block EPRE (ss-PBCH-BlockPower, TS 38.331)
 	// for RSRP based ranging. Optional.
 	SSBPowerDbm *float64 `yaml:"ssbPowerDbm"`
+	// AntennaAltitude is the height of the cell's receive antenna (its
+	// TRP) in metres above the WGS 84 ellipsoid. With
+	// positioning.uplink.ueAltitude it makes UL-TDOA distances 3D.
+	AntennaAltitude *float64 `yaml:"antennaAltitude"`
+	// RTOAOffsetNs is the receive timing calibration of the TRP: cable,
+	// radio and antenna delay in nanoseconds, subtracted from every UL-RTOA
+	// it reports. Only differences between TRPs matter; measure it with a
+	// UE at a known position (tools/rtoa-calibrate.py).
+	RTOAOffsetNs float64 `yaml:"rtoaOffsetNs"`
 }
 
 // Logging selects the log level.
