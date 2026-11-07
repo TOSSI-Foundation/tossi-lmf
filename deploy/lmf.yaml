@@ -53,9 +53,19 @@ data:
         arfcn: 368500
         # antennaAltitude: 60  # receive antenna altitude (m, WGS 84)
         # rtoaOffsetNs: 0      # TRP timing calibration (tools/rtoa-calibrate.py)
+      - plmn: {mcc: "001", mnc: "01"}
+        # OCUDU LiteOn RU gNB on 192.168.1.117 (ran-test/gnb_liteon_n78_lab_lmf.yml):
+        # gnb_id 412, 22 bit, cell 0. Position is a placeholder until the RU
+        # antenna is surveyed.
+        nrCellId: "000670000"
+        latitude: 52.520100
+        longitude: 13.405000
+        radius: 200
+        pci: 1
+        arfcn: 630048
         # ssbPowerDbm: 18
     logging:
-      level: info
+      level: debug
 ---
 apiVersion: v1
 kind: Service
