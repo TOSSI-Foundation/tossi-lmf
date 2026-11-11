@@ -32,7 +32,10 @@ data:
       maxResponseSeconds: 30
       ecid:
         enabled: true
-        quantities: [cell-ID, rSRP]
+        # OCUDU answers only sS-RSRP and cSI-RSRP from UE reports, and skips
+        # rSRP (commit ba333fef16). Older builds (a91a0f8e5, the ZMQ test
+        # image) crash on sS-RSRP: use [cell-ID, rSRP] with those.
+        quantities: [cell-ID, sS-RSRP]
       # UL-TDOA (TS 38.305 clause 8.13). The lab has one TRP, which runs the
       # NRPPa procedures end to end but cannot fix a position: a fix needs
       # minTrps 3 or more time synchronised TRPs.
@@ -63,6 +66,18 @@ data:
         radius: 200
         pci: 1
         arfcn: 630048
+      - plmn: {mcc: "001", mnc: "01"}
+        # OCUDU LEO NTN over rfsim on 192.168.1.117 (configs/ntn/leo_nrppa.yml):
+        # gnb_id 411, 30 bit, cell 0. Position is the cell reference point of
+        # the run (north pole, where the rfsim UE sits). The radius is an
+        # assumed LEO beam size. No ssbPowerDbm: the terrestrial path loss
+        # model does not apply to a satellite link.
+        nrCellId: "0000066c0"
+        latitude: 90.0
+        longitude: 0.0
+        radius: 50000
+        pci: 1
+        arfcn: 437000
         # ssbPowerDbm: 18
     logging:
       level: debug
@@ -104,7 +119,7 @@ spec:
         runAsUser: 65532
       containers:
         - name: lmf
-          image: tossi/lmf:dev
+          image: tossi/lmf:phase5b
           imagePullPolicy: IfNotPresent
           args: ["-cfg", "/etc/lmf/lmfcfg.yaml"]
           ports:

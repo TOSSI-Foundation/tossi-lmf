@@ -525,6 +525,10 @@ func readTRPInformation(r *aper.Reader) TRP {
 		case 2:
 			v := int(r.Constrained(0, 3279165))
 			t.ARFCN = &v
+		case 3:
+			skipPRSConfiguration(r)
+		case 4:
+			skipSSBInfo(r)
 		case 5:
 			r.FixedBitString(64)
 		case 7:
@@ -543,6 +547,165 @@ func readTRPInformation(r *aper.Reader) TRP {
 	}
 	r.SkipExtensions(ext)
 	return t
+}
+
+// Limits of the PRS and SSB information (clause 9.3.8).
+const (
+	maxPRSResourceSets = 8
+	maxPRSResources    = 64
+	maxSSBs            = 255
+	prsPeriodRoots     = 20
+)
+
+// endSequence reads the optional iE-Extensions and the extension additions
+// of a SEQUENCE.
+func endSequence(r *aper.Reader, extended, hasExt bool) {
+	if hasExt {
+		readExtensionContainer(r)
+	}
+	r.SkipExtensions(extended)
+}
+
+// skipPRSConfiguration reads past a PRSConfiguration (clause 9.2.44). A gNB
+// can send it unasked, and an alternative of the TRP information CHOICE
+// cannot be skipped without decoding it. The LMF has no use for it until
+// DL-PRS methods exist.
+func skipPRSConfiguration(r *aper.Reader) {
+	ext, hasExt := r.Bit(), r.Bit()
+	n := r.Length(1, maxPRSResourceSets)
+	for range n {
+		skipPRSResourceSet(r)
+		if r.Err() != nil {
+			return
+		}
+	}
+	endSequence(r, ext, hasExt)
+}
+
+func skipPRSResourceSet(r *aper.Reader) {
+	ext, hasMuting, hasExt := r.Bit(), r.Bit(), r.Bit()
+	r.Constrained(0, 7)                // pRSResourceSetID
+	r.Enumerated(4, true)              // subcarrierSpacing
+	r.Constrained(1, 63)               // pRSbandwidth
+	r.Constrained(0, 2176)             // startPRB
+	r.Constrained(0, 3279165)          // pointA
+	r.Enumerated(4, true)              // combSize
+	r.Enumerated(2, true)              // cPType
+	r.Enumerated(prsPeriodRoots, true) // resourceSetPeriodicity
+	r.ExtConstrained(0, 81919)         // resourceSetSlotOffset
+	r.Enumerated(7, true)              // resourceRepetitionFactor
+	r.Enumerated(6, true)              // resourceTimeGap
+	r.Enumerated(4, true)              // resourceNumberofSymbols
+	if hasMuting {
+		skipPRSMuting(r)
+	}
+	r.Constrained(-60, 50) // pRSResourceTransmitPower
+	n := r.Length(1, maxPRSResources)
+	for range n {
+		skipPRSResource(r)
+		if r.Err() != nil {
+			return
+		}
+	}
+	endSequence(r, ext, hasExt)
+}
+
+func skipPRSMuting(r *aper.Reader) {
+	ext, hasOption1, hasOption2, hasExt := r.Bit(), r.Bit(), r.Bit(), r.Bit()
+	if hasOption1 {
+		optExt, optHasExt := r.Bit(), r.Bit()
+		skipMutingPattern(r)
+		r.Enumerated(4, true) // mutingBitRepetitionFactor
+		endSequence(r, optExt, optHasExt)
+	}
+	if hasOption2 {
+		optExt, optHasExt := r.Bit(), r.Bit()
+		skipMutingPattern(r)
+		endSequence(r, optExt, optHasExt)
+	}
+	endSequence(r, ext, hasExt)
+}
+
+func skipMutingPattern(r *aper.Reader) {
+	sizes := [...]uint{2, 4, 6, 8, 16, 32}
+	c := r.Constrained(0, 6)
+	if c == 6 {
+		readField(r)
+		return
+	}
+	r.FixedBitString(sizes[c])
+}
+
+func skipPRSResource(r *aper.Reader) {
+	ext, hasQCL, hasExt := r.Bit(), r.Bit(), r.Bit()
+	r.Constrained(0, 63)    // pRSResourceID
+	r.Constrained(0, 4095)  // sequenceID
+	r.ExtConstrained(0, 11) // rEOffset
+	r.Constrained(0, 511)   // resourceSlotOffset
+	r.Constrained(0, 12)    // resourceSymbolOffset
+	if hasQCL {
+		switch r.Constrained(0, 2) {
+		case 0: // qCLSourceSSB
+			qext, hasIndex, qhasExt := r.Bit(), r.Bit(), r.Bit()
+			r.Constrained(0, 1007)
+			if hasIndex {
+				r.Constrained(0, 63)
+			}
+			endSequence(r, qext, qhasExt)
+		case 1: // qCLSourcePRS
+			qext, hasID, qhasExt := r.Bit(), r.Bit(), r.Bit()
+			r.Constrained(0, 7)
+			if hasID {
+				r.Constrained(0, 63)
+			}
+			endSequence(r, qext, qhasExt)
+		default:
+			readField(r)
+		}
+	}
+	endSequence(r, ext, hasExt)
+}
+
+// skipSSBInfo reads past an SSBInfo (clause 9.2.46), for the same reason.
+func skipSSBInfo(r *aper.Reader) {
+	ext, hasExt := r.Bit(), r.Bit()
+	n := r.Length(1, maxSSBs)
+	for range n {
+		itemExt, itemHasExt := r.Bit(), r.Bit()
+		skipTFConfiguration(r)
+		r.Constrained(0, 1007) // pCI-NR
+		endSequence(r, itemExt, itemHasExt)
+		if r.Err() != nil {
+			return
+		}
+	}
+	endSequence(r, ext, hasExt)
+}
+
+func skipTFConfiguration(r *aper.Reader) {
+	ext, hasBurst, hasTime, hasExt := r.Bit(), r.Bit(), r.Bit(), r.Bit()
+	r.Constrained(0, 3279165) // sSB-frequency
+	r.Enumerated(4, true)     // sSB-subcarrier-spacing
+	r.Constrained(-60, 50)    // sSB-Transmit-power
+	r.Enumerated(6, true)     // sSB-periodicity
+	r.Constrained(0, 1)       // sSB-half-frame-offset
+	r.Constrained(0, 15)      // sSB-SFN-offset
+	if hasBurst {
+		switch r.Constrained(0, 3) {
+		case 0:
+			r.FixedBitString(4)
+		case 1:
+			r.FixedBitString(8)
+		case 2:
+			r.FixedBitString(64)
+		default:
+			readField(r)
+		}
+	}
+	if hasTime {
+		r.FixedBitString(64)
+	}
+	endSequence(r, ext, hasExt)
 }
 
 // readGeographicalCoordinates reads a GeographicalCoordinates with a

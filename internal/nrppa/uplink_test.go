@@ -214,7 +214,7 @@ func TestUplinkEncodeRejectsBadValues(t *testing.T) {
 }
 
 func TestUnsupportedTRPInformationType(t *testing.T) {
-	// One TRP whose information is an SSB information alternative (4): its
+	// One TRP whose information is a spatial direction alternative (6): its
 	// encoding cannot be skipped, so the mandatory IE is not usable.
 	b := ieBuilder{}
 	b.add(IDTRPInformationListTRPResp, Ignore, func(w *aper.Writer) {
@@ -223,7 +223,7 @@ func TestUnsupportedTRPInformationType(t *testing.T) {
 		w.Bits(0, 2)
 		writeTRPID(w, 1)
 		w.Length(1, 1, maxTRPInfoTypes)
-		w.Constrained(4, 0, 8)
+		w.Constrained(6, 0, 8)
 		w.Bits(0xff, 8)
 	})
 	raw, err := b.pdu(SuccessfulOutcome, ProcTRPInformationExchange, Reject, 1)
@@ -235,11 +235,36 @@ func TestUnsupportedTRPInformationType(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Parse(p); err == nil {
-		t.Error("TRP information with an SSB alternative decoded")
+		t.Error("TRP information with a spatial direction alternative decoded")
 	}
 	r := aper.NewReader(p.IEs[0].Value)
 	readTRPInformationList(r)
 	if !errors.Is(r.Err(), ErrUnsupportedChoice) {
 		t.Errorf("err %v", r.Err())
+	}
+}
+
+// A real TRP INFORMATION RESPONSE from an OCUDU gNB with DL-PRS: it carries
+// a PRS configuration the LMF did not ask for, after the position.
+func TestDecodeOCUDUTRPInformationWithPRS(t *testing.T) {
+	m := parse(t, vectors(t)["trp_info_response_ocudu_ntn"]).(*TRPInformationResponse)
+	if len(m.TRPs) != 1 {
+		t.Fatalf("%d TRPs", len(m.TRPs))
+	}
+	trp := m.TRPs[0]
+	if trp.ID != 1 || *trp.PCI != 1 || *trp.ARFCN != 398064 || trp.CGI.NRCellHex() != "0000066C0" {
+		t.Errorf("TRP %+v", trp)
+	}
+	if p := trp.Position; p == nil || math.Abs(p.Latitude-90) > 1e-6 || p.Longitude != 0 || p.Altitude != 0 {
+		t.Errorf("position %+v", trp.Position)
+	}
+}
+
+// PRS configuration and SSB information are read past exactly: what follows
+// them in the TRP and the next TRP still decode.
+func TestDecodeTRPInformationSkipsPRSAndSSB(t *testing.T) {
+	m := parse(t, vectors(t)["trp_info_response_prs_ssb"]).(*TRPInformationResponse)
+	if len(m.TRPs) != 2 || *m.TRPs[0].PCI != 7 || *m.TRPs[0].ARFCN != 630048 || m.TRPs[1].ID != 2 || *m.TRPs[1].PCI != 9 {
+		t.Errorf("TRPs %+v", m.TRPs)
 	}
 }
