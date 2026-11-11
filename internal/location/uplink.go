@@ -290,6 +290,11 @@ func (s *Service) knownTRPs(ctx context.Context, amfID string) ([]placedTRP, err
 		TransactionID: s.nextTransactionID(),
 		Types:         []nrppa.TRPInformationType{nrppa.TRPInfoNRPCI, nrppa.TRPInfoNGRANCGI, nrppa.TRPInfoARFCN, nrppa.TRPInfoGeoCoord},
 	}
+	if s.cfg.Positioning.NTN.Enabled {
+		// NR Multi-RTT gives the UE the DL-PRS as assistance data and needs
+		// the time of SFN 0 to place each round trip on the orbit.
+		request.Types = append(request.Types, nrppa.TRPInfoPRSConfig, nrppa.TRPInfoSFNInitTime)
+	}
 	pdu, err := request.Encode()
 	if err != nil {
 		return nil, err

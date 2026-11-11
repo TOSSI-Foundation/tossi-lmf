@@ -64,11 +64,13 @@ type Service struct {
 	// to the uplink procedure waiting for their transaction ID.
 	NonUeNrppa func(Nrppa)
 	uplink     uplinkState
+	ntn        ntnState
 }
 
 // NewService returns the service.
 func NewService(c *config.Config, amfClient *amf.Client, log *slog.Logger) *Service {
 	s := &Service{cfg: c, sessions: NewSessions(), amf: amfClient, log: log, now: time.Now}
+	s.ntnInit()
 	s.NonUeNrppa = func(n Nrppa) {
 		if !s.uplink.inbox.route(n) {
 			log.Info("non UE associated NRPPa received, no procedure waits for it", "bytes", len(n.PDU), "ranNode", nodeKey(n.RanNode))

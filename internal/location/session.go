@@ -23,6 +23,10 @@ type Session struct {
 	cancel context.CancelCauseFunc
 	lpp    chan []byte
 	nrppa  chan Nrppa
+	// lastUplinkSequence is the sequence number of the UE's last LPP
+	// message in this session, -1 before the first (TS 37.355 clause 4.3.2:
+	// duplicates are detected per LPP session).
+	lastUplinkSequence int
 }
 
 // Nrppa is an uplink NRPPa PDU with the NG-RAN node it came from.
@@ -74,6 +78,7 @@ func (t *Sessions) Open(parent context.Context, correlationID, amfInstanceID, su
 		CorrelationID: correlationID, AmfInstanceID: amfInstanceID, Supi: supi,
 		ctx: ctx, cancel: cancel,
 		lpp: make(chan []byte, inboxDepth), nrppa: make(chan Nrppa, inboxDepth),
+		lastUplinkSequence: -1,
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()

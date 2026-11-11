@@ -35,7 +35,7 @@ func writeTRPInformation(w *aper.Writer, t TRP) {
 	w.Bit(false)
 	writeTRPID(w, t.ID)
 	n := 0
-	for _, set := range []bool{t.PCI != nil, t.CGI != nil, t.ARFCN != nil, t.Position != nil} {
+	for _, set := range []bool{t.PCI != nil, t.CGI != nil, t.ARFCN != nil, t.Position != nil, len(t.PRS) > 0, t.SFNInitialisationTime != nil} {
 		if set {
 			n++
 		}
@@ -53,6 +53,14 @@ func writeTRPInformation(w *aper.Writer, t TRP) {
 		w.Constrained(2, 0, 8)
 		w.Constrained(int64(*t.ARFCN), 0, 3279165)
 	}
+	if len(t.PRS) > 0 {
+		w.Constrained(3, 0, 8)
+		writePRSConfiguration(w, t.PRS)
+	}
+	if t.SFNInitialisationTime != nil {
+		w.Constrained(5, 0, 8)
+		w.FixedBitString(*t.SFNInitialisationTime, 64)
+	}
 	if t.Position != nil {
 		w.Constrained(7, 0, 8)
 		w.Bits(0, 3) // no extensions, no DL-PRS coordinates, no iE-Extensions
@@ -60,6 +68,41 @@ func writeTRPInformation(w *aper.Writer, t TRP) {
 		w.Bits(0, 2)
 		w.Constrained(1, 0, 2) // high accuracy position
 		writeHighAccuracyPosition(w, *t.Position)
+	}
+}
+
+// writePRSConfiguration writes a PRSConfiguration without muting or QCL.
+func writePRSConfiguration(w *aper.Writer, sets []PRSResourceSet) {
+	w.Bits(0, 2) // extension bit, iE-Extensions
+	w.Length(len(sets), 1, maxPRSResourceSets)
+	for _, s := range sets {
+		w.Bits(0, 3) // extension bit, pRSMuting, iE-Extensions
+		w.Constrained(int64(s.ID), 0, 7)
+		w.Enumerated(s.SubcarrierSpacing, 4, true)
+		w.Constrained(int64(s.Bandwidth), 1, 63)
+		w.Constrained(int64(s.StartPRB), 0, 2176)
+		w.Constrained(int64(s.PointA), 0, 3279165)
+		w.Enumerated(s.CombSize, 4, true)
+		cp := 0
+		if s.ExtendedCP {
+			cp = 1
+		}
+		w.Enumerated(cp, 2, true)
+		w.Enumerated(s.Periodicity, prsPeriodRoots, true)
+		w.ExtConstrained(int64(s.SlotOffset), 0, 81919)
+		w.Enumerated(s.Repetition, 7, true)
+		w.Enumerated(s.TimeGap, 6, true)
+		w.Enumerated(s.Symbols, 4, true)
+		w.Constrained(int64(s.TransmitPower), -60, 50)
+		w.Length(len(s.Resources), 1, maxPRSResources)
+		for _, r := range s.Resources {
+			w.Bits(0, 3) // extension bit, qCLInfo, iE-Extensions
+			w.Constrained(int64(r.ID), 0, 63)
+			w.Constrained(int64(r.SequenceID), 0, 4095)
+			w.ExtConstrained(int64(r.REOffset), 0, 11)
+			w.Constrained(int64(r.SlotOffset), 0, 511)
+			w.Constrained(int64(r.SymbolOffset), 0, 12)
+		}
 	}
 }
 
@@ -73,8 +116,11 @@ func writeCGINR(w *aper.Writer, c CGI) {
 func writeHighAccuracyPosition(w *aper.Writer, p TRPPosition) {
 	w.Bit(false)
 	w.Bit(false)
-	w.Constrained(int64(math.Floor(p.Latitude*(1<<31)/90)), -2147483648, 2147483647)
-	w.Constrained(int64(math.Floor(p.Longitude*(1<<31)/180)), -2147483648, 2147483647)
+	// The poles and 180 degrees east are one step past the range: they take
+	// its last value, as gNBs encode them.
+	clamp := func(v float64) int64 { return int64(math.Min(math.Max(math.Floor(v), -2147483648), 2147483647)) }
+	w.Constrained(clamp(p.Latitude*(1<<31)/90), -2147483648, 2147483647)
+	w.Constrained(clamp(p.Longitude*(1<<31)/180), -2147483648, 2147483647)
 	w.Constrained(int64(math.Round(p.Altitude*100)), -64000, 1280000)
 	k := 0
 	for k < 255 && highAccuracyUncertainty(k) < p.Uncertainty {

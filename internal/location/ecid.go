@@ -37,7 +37,22 @@ func (s *Service) position(session *Session, input *models.InputData) (gad.Estim
 	}
 
 	var usages []models.PositioningMethodAndUsage
-	if s.wantUplink(session, input, cellEstimate, cellErr) {
+	ntnCell := false
+	if s.wantNTN(session, input, cellEstimate, cellErr) {
+		ntnCell = true
+		estimate, err := s.locateNTN(session, input)
+		switch {
+		case err == nil:
+			return estimate, []models.PositioningMethodAndUsage{ntnUsage(models.USAGE_SUCCESS_RESULTS_USED_TO_GENERATE_LOCATION)}, servingNcgi(ncgi, hasNcgi), nil
+		case errors.Is(context.Cause(session.Context()), ErrCancelled):
+			return gad.Estimate{}, nil, nil, err
+		case !errors.Is(err, errNTNNotTried):
+			s.log.Info("NTN Multi-RTT positioning failed", "correlationId", session.CorrelationID, "err", err)
+			usages = append(usages, ntnUsage(models.USAGE_UNSUCCESS))
+		}
+	}
+	// One satellite TRP cannot give UL-TDOA.
+	if !ntnCell && s.wantUplink(session, input, cellEstimate, cellErr) {
 		estimate, method, err := s.locateUplink(session)
 		switch {
 		case err == nil:
@@ -51,7 +66,8 @@ func (s *Service) position(session *Session, input *models.InputData) (gad.Estim
 			}
 		}
 	}
-	if s.wantECID(session, input, cellEstimate, cellErr) {
+	// On a satellite cell E-CID gives the serving cell, as Cell ID does.
+	if !ntnCell && s.wantECID(session, input, cellEstimate, cellErr) {
 		estimate, cell, err := s.locateECID(session)
 		if err == nil {
 			return estimate, append(usages, ecidUsage(models.USAGE_SUCCESS_RESULTS_USED_TO_GENERATE_LOCATION)), cell, nil

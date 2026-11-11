@@ -258,7 +258,46 @@ func TestDecodeOCUDUTRPInformationWithPRS(t *testing.T) {
 	if p := trp.Position; p == nil || math.Abs(p.Latitude-90) > 1e-6 || p.Longitude != 0 || p.Altitude != 0 {
 		t.Errorf("position %+v", trp.Position)
 	}
+	// The DL-PRS of the gNB's leo_nrppa.yml: 160 slots, offset 5, comb 4,
+	// 4 symbols, 48 PRBs from PRB 0, sequence 1, symbol 4.
+	if len(trp.PRS) != 1 || len(trp.PRS[0].Resources) != 1 {
+		t.Fatalf("PRS %+v", trp.PRS)
+	}
+	s, res := trp.PRS[0], trp.PRS[0].Resources[0]
+	if s.PeriodSlots() != 160 || s.SlotOffset != 5 || s.CombSize != 1 || s.Symbols != 1 || s.StartPRB != 0 || s.Bandwidth != 7 || s.SubcarrierSpacing != 0 {
+		t.Errorf("PRS resource set %+v", s)
+	}
+	if res.SequenceID != 1 || res.REOffset != 0 || res.SlotOffset != 0 || res.SymbolOffset != 4 {
+		t.Errorf("PRS resource %+v", res)
+	}
 }
+
+func TestTRPInformationPRSAndSFNRoundTrip(t *testing.T) {
+	sfn := uint64(0xe9b6a5c1_80000000)
+	in := TRP{ID: 1, PCI: ptrInt(1), SFNInitialisationTime: &sfn, PRS: []PRSResourceSet{{
+		ID: 0, Bandwidth: 7, PointA: 397344, CombSize: 1, Periodicity: 10, SlotOffset: 5, Repetition: 2, TimeGap: 1, Symbols: 1, TransmitPower: -3,
+		Resources: []PRSResource{{ID: 0, SequenceID: 1, SymbolOffset: 4}, {ID: 1, SequenceID: 2, REOffset: 2, SlotOffset: 1, SymbolOffset: 8}},
+	}}}
+	b, err := (&TRPInformationResponse{TransactionID: 4, TRPs: []TRP{in}}).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Decode(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Parse(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := m.(*TRPInformationResponse).TRPs[0]
+	if *out.SFNInitialisationTime != sfn || len(out.PRS) != 1 || out.PRS[0].PeriodSlots() != 160 || out.PRS[0].TransmitPower != -3 ||
+		out.PRS[0].Repetition != 2 || len(out.PRS[0].Resources) != 2 || out.PRS[0].Resources[1] != in.PRS[0].Resources[1] {
+		t.Errorf("%+v", out)
+	}
+}
+
+func ptrInt(v int) *int { return &v }
 
 // PRS configuration and SSB information are read past exactly: what follows
 // them in the TRP and the next TRP still decode.

@@ -7,6 +7,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -79,6 +80,144 @@ type Positioning struct {
 	// Uplink configures UL-TDOA and UL-AoA (TS 38.305 clauses 8.13 and
 	// 8.14).
 	Uplink Uplink `yaml:"uplink"`
+	// NTN configures NR Multi-RTT for network verification of UE location
+	// in NTN (TS 38.305 clause 8.10.1).
+	NTN NTN `yaml:"ntn"`
+}
+
+// NTN configures positioning of UEs served by satellites: round trips
+// measured at the satellite's TRP over its pass, the UE half over LPP and
+// the gNB half over NRPPa, solved with the satellite ephemeris from OAM.
+type NTN struct {
+	Enabled bool `yaml:"enabled"`
+	// SatellitesFile is the OAM satellite information (TS 38.305 clause
+	// 5.4): a YAML file with a list "satellites", read again whenever it
+	// changes, since every new ephemeris epoch rewrites it.
+	SatellitesFile string `yaml:"satellitesFile"`
+	// Satellites configured inline, used when no file is given.
+	Satellites []Satellite `yaml:"satellites"`
+	// MinRounds and MinSpanSeconds are needed before a fix is tried: one
+	// pass has to cover enough of the satellite's arc. Defaults 10 and 60.
+	MinRounds      int `yaml:"minRounds"`
+	MinSpanSeconds int `yaml:"minSpanSeconds"`
+	// RoundIntervalMs paces the measurement rounds of a request. Default
+	// 1000.
+	RoundIntervalMs int `yaml:"roundIntervalMs"`
+	// HistorySeconds is how long the rounds of a UE are kept, across
+	// requests; the UE is assumed not to move meanwhile. Default 900.
+	HistorySeconds int `yaml:"historySeconds"`
+	// Granularity is the reporting step 2^k Tc (0..5) asked from the UE and
+	// the gNB. Default 0.
+	Granularity int `yaml:"granularity"`
+	// RangeSigma is the standard deviation of a range in metres when no
+	// timing quality is reported. Default 30.
+	RangeSigma float64 `yaml:"rangeSigma"`
+	// UEAltitude is the height of the UE above the ellipsoid. Default 0.
+	UEAltitude float64 `yaml:"ueAltitude"`
+	// LPPResponseSeconds is the response time given to the UE. Default 8.
+	LPPResponseSeconds int `yaml:"lppResponseSeconds"`
+}
+
+// Satellite is the OAM information of one satellite: its ephemeris as a
+// position and velocity in ECEF at an epoch (TS 38.331 positionVelocity-r17),
+// the delays to remove from a round trip, and the cells it carries (the
+// association of TRPs and satellites, TS 38.305 clause 5.4).
+type Satellite struct {
+	ID       int        `yaml:"id"`
+	Epoch    time.Time  `yaml:"epoch"`
+	Position [3]float64 `yaml:"position"` // m, ECEF
+	Velocity [3]float64 `yaml:"velocity"` // m/s, ECEF
+	// CommonDelayUs is the part of the round trip outside the service link
+	// (the feeder link of a transparent payload), microseconds.
+	CommonDelayUs float64 `yaml:"commonDelayUs"`
+	// RTTCalibrationNs is a fixed round trip error of the TRP, nanoseconds.
+	RTTCalibrationNs float64 `yaml:"rttCalibrationNs"`
+	// Cells are the NR cell identities (9 hex digits) the satellite serves.
+	Cells []string `yaml:"cells"`
+}
+
+// Defaults of NTN positioning.
+const (
+	DefaultNTNMinRounds   = 10
+	DefaultNTNMinSpan     = 60
+	DefaultNTNInterval    = 1000
+	DefaultNTNHistory     = 900
+	DefaultNTNRangeSigma  = 30.0
+	DefaultNTNLPPResponse = 8
+)
+
+func (n *NTN) complete() []error {
+	var errs []error
+	if n.MinRounds <= 0 {
+		n.MinRounds = DefaultNTNMinRounds
+	}
+	if n.MinRounds < 3 {
+		errs = append(errs, fmt.Errorf("positioning.ntn.minRounds %d is less than 3", n.MinRounds))
+	}
+	if n.MinSpanSeconds <= 0 {
+		n.MinSpanSeconds = DefaultNTNMinSpan
+	}
+	if n.RoundIntervalMs <= 0 {
+		n.RoundIntervalMs = DefaultNTNInterval
+	}
+	if n.HistorySeconds <= 0 {
+		n.HistorySeconds = DefaultNTNHistory
+	}
+	if n.Granularity < 0 || n.Granularity > 5 {
+		errs = append(errs, fmt.Errorf("positioning.ntn.granularity %d is not 0..5", n.Granularity))
+	}
+	if n.RangeSigma <= 0 {
+		n.RangeSigma = DefaultNTNRangeSigma
+	}
+	if n.LPPResponseSeconds <= 0 || n.LPPResponseSeconds > 128 {
+		n.LPPResponseSeconds = DefaultNTNLPPResponse
+	}
+	for _, s := range n.Satellites {
+		errs = append(errs, s.Check()...)
+	}
+	return errs
+}
+
+// Check validates a satellite entry.
+func (s Satellite) Check() []error {
+	var errs []error
+	if s.Epoch.IsZero() {
+		errs = append(errs, fmt.Errorf("satellite %d: no epoch", s.ID))
+	}
+	if r := math.Sqrt(s.Position[0]*s.Position[0] + s.Position[1]*s.Position[1] + s.Position[2]*s.Position[2]); r < 6.4e6 {
+		errs = append(errs, fmt.Errorf("satellite %d: position %.0f m from the Earth's centre is not in orbit", s.ID, r))
+	}
+	if len(s.Cells) == 0 {
+		errs = append(errs, fmt.Errorf("satellite %d: no cells", s.ID))
+	}
+	for _, c := range s.Cells {
+		if !nrCellIDPattern.MatchString(c) {
+			errs = append(errs, fmt.Errorf("satellite %d: cell %q is not 9 hex digits", s.ID, c))
+		}
+	}
+	return errs
+}
+
+// SatelliteList is the OAM satellite file.
+type SatelliteList struct {
+	Satellites []Satellite `yaml:"satellites"`
+}
+
+// LoadSatellites reads and checks a satellite file.
+func LoadSatellites(path string) ([]Satellite, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var l SatelliteList
+	if err := yaml.Unmarshal(raw, &l); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	var errs []error
+	for _, s := range l.Satellites {
+		errs = append(errs, s.Check()...)
+	}
+	return l.Satellites, errors.Join(errs...)
 }
 
 // Uplink configures positioning from gNB measurements of the UE's SRS.
@@ -311,6 +450,7 @@ func (c *Config) complete() error {
 	}
 	errs = append(errs, c.Positioning.ECID.complete()...)
 	errs = append(errs, c.Positioning.Uplink.complete()...)
+	errs = append(errs, c.Positioning.NTN.complete()...)
 	c.cellIndex = make(map[string]*Cell, len(c.Cells))
 	for i := range c.Cells {
 		cell := &c.Cells[i]

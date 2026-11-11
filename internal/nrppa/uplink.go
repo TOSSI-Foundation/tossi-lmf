@@ -126,6 +126,52 @@ type TRP struct {
 	ARFCN *int
 	// Position is the TRP antenna position when the gNB gave it directly.
 	Position *TRPPosition
+	// PRS is the DL-PRS configuration (clause 9.2.44), when given.
+	PRS []PRSResourceSet
+	// SFNInitialisationTime is the time of SFN 0 (clause 9.2.38, Relative
+	// Time 1900: seconds since 1900-01-01 in 32.32 fixed point), when given.
+	SFNInitialisationTime *uint64
+}
+
+// PRSResourceSet is a PRSResourceSet-Item (clause 9.2.44). Enumerations keep
+// their index in the NRPPa list.
+type PRSResourceSet struct {
+	ID                int
+	SubcarrierSpacing int // 0 kHz15, 1 kHz30, 2 kHz60, 3 kHz120
+	Bandwidth         int // 1..63, in units of 4 PRBs from 24 (TS 38.331)
+	StartPRB          int
+	PointA            int // NR-ARFCN
+	CombSize          int // 0 n2, 1 n4, 2 n6, 3 n12
+	ExtendedCP        bool
+	Periodicity       int // root index 0..19 (n4 .. n81920), 20.. the extensions n128, n256, n512
+	SlotOffset        int
+	Repetition        int // 0 rf1 .. 6 rf32
+	TimeGap           int // 0 tg1 .. 5 tg32
+	Symbols           int // 0 n2, 1 n4, 2 n6, 3 n12, 4 n1
+	Muted             bool
+	TransmitPower     int // dBm
+	Resources         []PRSResource
+}
+
+// PRSResource is a PRSResource-Item (clause 9.2.44).
+type PRSResource struct {
+	ID           int
+	SequenceID   int
+	REOffset     int
+	SlotOffset   int
+	SymbolOffset int
+}
+
+// prsPeriods are the slot counts of resourceSetPeriodicity, root values
+// then extensions.
+var prsPeriods = [...]int{4, 5, 8, 10, 16, 20, 32, 40, 64, 80, 160, 320, 640, 1280, 2560, 5120, 10240, 20480, 40960, 81920, 128, 256, 512}
+
+// PeriodSlots returns the periodicity in slots, or 0 if unknown.
+func (s PRSResourceSet) PeriodSlots() int {
+	if s.Periodicity < 0 || s.Periodicity >= len(prsPeriods) {
+		return 0
+	}
+	return prsPeriods[s.Periodicity]
 }
 
 // TRPPosition is a TRP position given directly: the
@@ -526,11 +572,12 @@ func readTRPInformation(r *aper.Reader) TRP {
 			v := int(r.Constrained(0, 3279165))
 			t.ARFCN = &v
 		case 3:
-			skipPRSConfiguration(r)
+			t.PRS = readPRSConfiguration(r)
 		case 4:
 			skipSSBInfo(r)
 		case 5:
-			r.FixedBitString(64)
+			v := r.FixedBitString(64)
+			t.SFNInitialisationTime = &v
 		case 7:
 			t.Position = readGeographicalCoordinates(r)
 		case 8:
@@ -566,48 +613,53 @@ func endSequence(r *aper.Reader, extended, hasExt bool) {
 	r.SkipExtensions(extended)
 }
 
-// skipPRSConfiguration reads past a PRSConfiguration (clause 9.2.44). A gNB
-// can send it unasked, and an alternative of the TRP information CHOICE
-// cannot be skipped without decoding it. The LMF has no use for it until
-// DL-PRS methods exist.
-func skipPRSConfiguration(r *aper.Reader) {
+// readPRSConfiguration reads a PRSConfiguration (clause 9.2.44): the DL-PRS
+// of the TRP, which the LMF passes to the UE as assistance data. A gNB can
+// also send it unasked.
+func readPRSConfiguration(r *aper.Reader) []PRSResourceSet {
 	ext, hasExt := r.Bit(), r.Bit()
 	n := r.Length(1, maxPRSResourceSets)
+	out := make([]PRSResourceSet, 0, n)
 	for range n {
-		skipPRSResourceSet(r)
+		out = append(out, readPRSResourceSet(r))
 		if r.Err() != nil {
-			return
+			return nil
 		}
 	}
 	endSequence(r, ext, hasExt)
+	return out
 }
 
-func skipPRSResourceSet(r *aper.Reader) {
+func readPRSResourceSet(r *aper.Reader) PRSResourceSet {
 	ext, hasMuting, hasExt := r.Bit(), r.Bit(), r.Bit()
-	r.Constrained(0, 7)                // pRSResourceSetID
-	r.Enumerated(4, true)              // subcarrierSpacing
-	r.Constrained(1, 63)               // pRSbandwidth
-	r.Constrained(0, 2176)             // startPRB
-	r.Constrained(0, 3279165)          // pointA
-	r.Enumerated(4, true)              // combSize
-	r.Enumerated(2, true)              // cPType
-	r.Enumerated(prsPeriodRoots, true) // resourceSetPeriodicity
-	r.ExtConstrained(0, 81919)         // resourceSetSlotOffset
-	r.Enumerated(7, true)              // resourceRepetitionFactor
-	r.Enumerated(6, true)              // resourceTimeGap
-	r.Enumerated(4, true)              // resourceNumberofSymbols
+	s := PRSResourceSet{
+		ID:                int(r.Constrained(0, 7)),
+		SubcarrierSpacing: r.Enumerated(4, true),
+		Bandwidth:         int(r.Constrained(1, 63)),
+		StartPRB:          int(r.Constrained(0, 2176)),
+		PointA:            int(r.Constrained(0, 3279165)),
+		CombSize:          r.Enumerated(4, true),
+		ExtendedCP:        r.Enumerated(2, true) == 1,
+		Periodicity:       r.Enumerated(prsPeriodRoots, true),
+		SlotOffset:        int(r.ExtConstrained(0, 81919)),
+		Repetition:        r.Enumerated(7, true),
+		TimeGap:           r.Enumerated(6, true),
+		Symbols:           r.Enumerated(4, true),
+		Muted:             hasMuting,
+	}
 	if hasMuting {
 		skipPRSMuting(r)
 	}
-	r.Constrained(-60, 50) // pRSResourceTransmitPower
+	s.TransmitPower = int(r.Constrained(-60, 50))
 	n := r.Length(1, maxPRSResources)
 	for range n {
-		skipPRSResource(r)
+		s.Resources = append(s.Resources, readPRSResource(r))
 		if r.Err() != nil {
-			return
+			return s
 		}
 	}
 	endSequence(r, ext, hasExt)
+	return s
 }
 
 func skipPRSMuting(r *aper.Reader) {
@@ -636,13 +688,15 @@ func skipMutingPattern(r *aper.Reader) {
 	r.FixedBitString(sizes[c])
 }
 
-func skipPRSResource(r *aper.Reader) {
+func readPRSResource(r *aper.Reader) PRSResource {
 	ext, hasQCL, hasExt := r.Bit(), r.Bit(), r.Bit()
-	r.Constrained(0, 63)    // pRSResourceID
-	r.Constrained(0, 4095)  // sequenceID
-	r.ExtConstrained(0, 11) // rEOffset
-	r.Constrained(0, 511)   // resourceSlotOffset
-	r.Constrained(0, 12)    // resourceSymbolOffset
+	p := PRSResource{
+		ID:           int(r.Constrained(0, 63)),
+		SequenceID:   int(r.Constrained(0, 4095)),
+		REOffset:     int(r.ExtConstrained(0, 11)),
+		SlotOffset:   int(r.Constrained(0, 511)),
+		SymbolOffset: int(r.Constrained(0, 12)),
+	}
 	if hasQCL {
 		switch r.Constrained(0, 2) {
 		case 0: // qCLSourceSSB
@@ -664,6 +718,7 @@ func skipPRSResource(r *aper.Reader) {
 		}
 	}
 	endSequence(r, ext, hasExt)
+	return p
 }
 
 // skipSSBInfo reads past an SSBInfo (clause 9.2.46), for the same reason.

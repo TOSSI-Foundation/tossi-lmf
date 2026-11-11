@@ -45,6 +45,20 @@ data:
         granularity: 0
         samples: 1             # measurement rounds per request, combined
         # ueAltitude: 36.5     # assumed UE altitude (m, WGS 84) for 3D ranges
+      # NR Multi-RTT for UEs served by a satellite (TS 38.305 clause 8.10.1):
+      # one range per round to the satellite TRP, kept per UE across requests
+      # until they cover enough of the pass. The satellite ephemeris is OAM
+      # data in ConfigMap lmf-ntn (ran-test/ntn-oam.sh writes it for every
+      # rfsim run, whose epoch changes); the LMF reads it again on change.
+      ntn:
+        enabled: true
+        satellitesFile: /etc/lmf/ntn/satellites.yaml
+        minRounds: 10
+        minSpanSeconds: 120
+        roundIntervalMs: 1000
+        historySeconds: 900
+        granularity: 0
+        rangeSigma: 30
     cells:
       - plmn: {mcc: "001", mnc: "01"}
         # OCUDU ZMQ test gNB (ran-test/gnb_zmq.yml): gnb_id 411, 22 bit
@@ -77,8 +91,7 @@ data:
         longitude: 0.0
         radius: 50000
         pci: 1
-        arfcn: 437000
-        # ssbPowerDbm: 18
+        arfcn: 398064
     logging:
       level: debug
 ---
@@ -119,7 +132,7 @@ spec:
         runAsUser: 65532
       containers:
         - name: lmf
-          image: tossi/lmf:phase5b
+          image: tossi/lmf:phase6b
           imagePullPolicy: IfNotPresent
           args: ["-cfg", "/etc/lmf/lmfcfg.yaml"]
           ports:
@@ -137,9 +150,13 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/lmf/lmfcfg.yaml, subPath: lmfcfg.yaml, readOnly: true}
             - {name: tls, mountPath: /etc/lmf/tls, readOnly: true}
+            # A directory mount, not subPath, so that changes reach the pod.
+            - {name: ntn, mountPath: /etc/lmf/ntn, readOnly: true}
       volumes:
         - name: config
           configMap: {name: lmf}
+        - name: ntn
+          configMap: {name: lmf-ntn, optional: true}
         - name: tls
           projected:
             sources:

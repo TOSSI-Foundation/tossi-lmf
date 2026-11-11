@@ -1,0 +1,15 @@
+{
+ "abort_network": "d00b043058",
+ "ack_only": "240e",
+ "oai_ue_provide_capabilities": "d0030008800a448000000ff000000ff0180010840087f80811000000000ff0001fe105640000003fc0",
+ "oai_ue_provide_location_information_ntn": "d0250028800a2a8900cc00002000cd7e08000e02a840a08040742400",
+ "provide_assistance_data_multi_rtt": "d009011880243d1000000c00030810100500004612f00000f0100000140a5e000000240020",
+ "provide_capabilities_multi_rtt": "d0070008800a308000000ff000000ff00800000ff0001fe105640000003fc0",
+ "provide_location_information_location_error": "d00b06284044",
+ "provide_location_information_multi_rtt_error": "d00b0528800a048510",
+ "provide_location_information_multi_rtt_ntn": "f00b034a20028aa2403300000800015f82000c80aa1028201038fd0000",
+ "provide_location_information_multi_rtt_two_trps": "d0130428800a5a88014f800020027843800064000ff0950d01008001434001fe139801004000f07c6001ff405081410080109000",
+ "request_capabilities_multi_rtt": "d0060000800a0280",
+ "request_location_information_multi_rtt": "d00c0320c0008140d0054000",
+ "request_location_information_multi_rtt_ntn": "d00a0220c020881c05064c0c00880c00"
+}
