@@ -39,13 +39,11 @@ func RTOASeconds(k, value int) (seconds float64, ok bool) {
 	if value <= 0 || value >= top {
 		return 0, false
 	}
-	// Values from the zero crossing up map from v + 985023, below it from
-	// v + 985024.
+	// Value v stands for the interval from (v-1) 2^k - 985024 Tc, one step
+	// wide (TS 38.133 tables 13.1.1-1 to -6 and 13.2.1-1 to -6; at the zero
+	// crossing only the open and closed ends change sides).
 	low := (value-1)*step - rtoaHalfRange
-	if low >= 0 {
-		low++
-	}
-	return (float64(low) + float64(step-1)/2) * Tc, true
+	return (float64(low) + float64(step)/2) * Tc, true
 }
 
 // Bearing converts an UL-AoA azimuth report (0.1 degree steps, counter

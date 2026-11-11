@@ -271,13 +271,35 @@ func sfnZero(t nrppa.TRP, info *nrppa.PositioningInformationResponse) (float64, 
 	return float64(v>>32) + float64(v&0xffffffff)/(1<<32) - epoch1900, true
 }
 
-// frameTime is the time of (sfn, slot) in the SFN cycle closest to now.
+// clockSkew is how far the gNB's clock may run ahead of the LMF's.
+const clockSkew = 1.0 // s
+
+// frameTime is the time of (sfn, slot) in the last SFN cycle that ends it
+// before now: a measurement is reported after it is made, so it is up to
+// one cycle (10.24 s) old, less the clock skew allowed between the gNB and
+// the LMF.
 func frameTime(sfn0 float64, sfn, slot, scs int, now time.Time) time.Time {
 	offset := float64(sfn)*0.01 + float64(slot)*1e-3*15/float64(scs)
 	nowS := float64(now.UnixNano()) / 1e9
-	cycles := math.Round((nowS - sfn0 - offset) / sfnCycle)
+	cycles := math.Floor((nowS + clockSkew - sfn0 - offset) / sfnCycle)
 	t := sfn0 + cycles*sfnCycle + offset
 	return time.Unix(0, int64(t*1e9)).UTC()
+}
+
+// roundInstant is the time a round trip's range belongs to. The time stamp
+// names DL subframe i, sent by the satellite at dl; the subframe offset
+// counts on to UL subframe j, the one closest in time to it at the UE (TS
+// 38.215 clause 5.1.46), which reaches the satellite offset ms later on the
+// gNB's frame timing. The downlink leg is the range at i, the uplink leg
+// the range at j, so half the round trip is the range halfway between them
+// (to millimetres for a LEO pass). A channel emulator that puts the whole
+// round trip on the uplink makes it the range at j.
+func roundInstant(dl time.Time, subframeOffset int, sat *config.Satellite) time.Time {
+	j := time.Duration(subframeOffset) * time.Millisecond
+	if sat.RangeInstant != config.RangeAtUplink {
+		j /= 2
+	}
+	return dl.Add(j).Add(time.Duration(sat.TimeOffsetUs * float64(time.Microsecond)))
 }
 
 // ntnCapabilities runs the LPP capability transfer once per UE (TS 37.355
@@ -423,13 +445,7 @@ func (s *Service) ntnRound(ctx context.Context, session *Session, transfer amf.T
 	// plus the reported time difference.
 	ue := float64(e.NTN.SubframeOffset)*1e-3 + ueRxTx
 	rtt := ue + gnbRxTx
-	// The time stamp names DL subframe i; the subframe offset counts on to
-	// the UL subframe j closest to it (TS 38.215 clause 5.1.46), the one the
-	// UE's timing advance is set for. The round trip is placed at j: against
-	// the rfsim emulation this leaves the ranges within 6 m on average, where
-	// subframe i leaves them about one round trip of satellite motion short
-	// (85 m at the start of the pass).
-	at := frameTime(sfn0, e.TimeStamp.SFN, e.TimeStamp.Slot, e.TimeStamp.SCS, s.now()).Add(time.Duration(e.NTN.SubframeOffset) * time.Millisecond)
+	at := roundInstant(frameTime(sfn0, e.TimeStamp.SFN, e.TimeStamp.Slot, e.TimeStamp.SCS, s.now()), e.NTN.SubframeOffset, sat)
 	satPos, err := orbit.At(at)
 	if err != nil {
 		return ntnRound{}, err
@@ -444,7 +460,7 @@ func (s *Service) ntnRound(ctx context.Context, session *Session, transfer amf.T
 	if r.sfnDelta > 512 {
 		r.sfnDelta -= 1024
 	}
-	log.Debug("NTN round", "time", at.Format("15:04:05.000"), "sfn", e.TimeStamp.SFN, "slot", e.TimeStamp.Slot, "gnbSfnDelta", r.sfnDelta,
+	log.Debug("NTN round", "time", at.Format("15:04:05.000000"), "sfn", e.TimeStamp.SFN, "slot", e.TimeStamp.Slot, "gnbSfnDelta", r.sfnDelta,
 		"ueRxTxUs", fmt.Sprintf("%.3f", r.ueUs), "subframeOffset", e.NTN.SubframeOffset, "dlDrift01ppm", e.NTN.DLTimingDrift,
 		"gnbRxTxUs", fmt.Sprintf("%.3f", r.gnbUs), "rttUs", fmt.Sprintf("%.3f", r.rttUs), "rangeM", fmt.Sprintf("%.1f", r.rangeM),
 		"satellite", fmt.Sprintf("%.1f %.1f %.1f", satPos[0], satPos[1], satPos[2]))

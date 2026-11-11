@@ -58,6 +58,7 @@ positioning:
         epoch: 2026-11-11T17:23:42Z
         position: [0, -2826323.2, 6356752.3]
         velocity: [0, 6916.62, 3075.25]
+        rangeInstant: "%INSTANT%"
         cells: ["0000066c0"]
 cells:
   - {plmn: {mcc: "001", mnc: "01"}, nrCellId: "0000066c0", latitude: 90, longitude: 0, radius: 50000, pci: 1, arfcn: 398064}
@@ -66,21 +67,25 @@ cells:
 // ntnWorld stands in for the AMF, the satellite gNB and the UE: the gNB
 // answers NRPPa with its Rx-Tx time difference, the UE answers LPP with its
 // own, both from the orbit and a UE at the pole, on a clock that moves on
-// by step for every location information request.
+// by step for every location information request. The link is physical:
+// the downlink leg is the range when the satellite sends DL subframe i, the
+// uplink leg the range when UL subframe j reaches it; with emulator set it
+// is the whole round trip at j, as the OCUDU rfsim channel applies it.
 type ntnWorld struct {
-	t       *testing.T
-	lmfURL  string
-	mu      sync.Mutex
-	clock   time.Time
-	step    time.Duration
-	sfn0    float64 // Unix seconds
-	noiseM  float64
-	rng     *rand.Rand
-	ueSeq   map[string]int // per LPP session, from 0, as the OAI UE numbers them
-	lpp     []string       // LPP bodies the UE got
-	nonUe   []int
-	lastSFN int
-	slot    int
+	t        *testing.T
+	lmfURL   string
+	mu       sync.Mutex
+	clock    time.Time
+	step     time.Duration
+	sfn0     float64 // Unix seconds
+	noiseM   float64
+	emulator bool
+	rng      *rand.Rand
+	ueSeq    map[string]int // per LPP session, from 0, as the OAI UE numbers them
+	lpp      []string       // LPP bodies the UE got
+	nonUe    []int
+	lastSFN  int
+	slot     int
 }
 
 const gnbRxTx = -13.345e-6 // the gNB half, nearly constant with UE pre-compensation
@@ -123,13 +128,27 @@ func (f *ntnWorld) frame() (sfn, slot int, at time.Time) {
 	return sfn, slot, time.Unix(0, int64(sec*1e9)).UTC()
 }
 
-func (f *ntnWorld) rtt(at time.Time) float64 {
-	sat, err := ntnOrbit.At(at)
+// rangeAt is the distance from the satellite at t to the UE.
+func (f *ntnWorld) rangeAt(t time.Time) float64 {
+	sat, err := ntnOrbit.At(t)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	d := sat.Sub(ntn.Geodetic(90, 0, 0)).Norm() + f.noiseM*f.rng.NormFloat64()
-	return 2 * d / ntn.SpeedOfLight
+	return sat.Sub(ntn.Geodetic(90, 0, 0)).Norm()
+}
+
+// roundTrip is the UE's whole Rx-Tx (offset included) for DL subframe i
+// sent at dl, and the subframe offset to the UL subframe j it pairs with.
+func (f *ntnWorld) roundTrip(dl time.Time) (ueTotal float64, offset int) {
+	offset = int(math.Round((2*f.rangeAt(dl)/ntn.SpeedOfLight - gnbRxTx) / 1e-3))
+	// UL subframe j reaches the gNB gnbRxTx after its own subframe j starts.
+	up := dl.Add(time.Duration(offset)*time.Millisecond + time.Duration(gnbRxTx*1e9))
+	down := f.rangeAt(dl)
+	if f.emulator {
+		down = f.rangeAt(up)
+	}
+	legs := down + f.rangeAt(up) + 2*f.noiseM*f.rng.NormFloat64()
+	return legs/ntn.SpeedOfLight - gnbRxTx, offset
 }
 
 func (f *ntnWorld) ueTransfer(w http.ResponseWriter, r *http.Request) {
@@ -236,10 +255,7 @@ func (f *ntnWorld) locationInformation(correlation string, number int) []byte {
 	f.clock = f.clock.Add(f.step)
 	sfn, slot, at := f.frame()
 	f.lastSFN, f.slot = sfn, slot
-	// The round trip closes at the UL subframe j the subframe offset points
-	// to, as in the rfsim emulation.
-	offset := math.Round((f.rtt(at) - gnbRxTx) / 1e-3)
-	total := f.rtt(at.Add(time.Duration(offset)*time.Millisecond)) - gnbRxTx
+	total, offset := f.roundTrip(at)
 	seq := f.ueSeq[correlation] % 256
 	f.ueSeq[correlation]++
 	f.mu.Unlock()
@@ -247,10 +263,10 @@ func (f *ntnWorld) locationInformation(correlation string, number int) []byte {
 	m := &lpp.Message{
 		Transaction: &lpp.TransactionID{Initiator: lpp.InitiatorLocationServer, Number: number}, EndTransaction: true, SequenceNumber: &seq,
 		Body: &lpp.ProvideLocationInformation{MultiRTT: &lpp.MultiRTTMeasurements{Elements: []lpp.MultiRTTElement{{
-			DLPRSID: 0, PCI: &pci, RxTx: lpp.ReportFor(total-offset*1e-3, 0),
+			DLPRSID: 0, PCI: &pci, RxTx: lpp.ReportFor(total-float64(offset)*1e-3, 0),
 			TimeStamp: lpp.TimeStamp{SFN: sfn, SCS: 15, Slot: slot},
 			Quality:   lpp.TimingQuality{Value: 20, Resolution: 1},
-			NTN:       &lpp.NTNRxTx{SubframeOffset: int(offset)},
+			NTN:       &lpp.NTNRxTx{SubframeOffset: offset},
 		}}}},
 	}
 	b, err := lpp.Encode(m)
@@ -303,8 +319,9 @@ func (f *ntnWorld) nonUeTransfer(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		sfn, slot := f.lastSFN, f.slot
 		f.mu.Unlock()
-		tc := gnbRxTx / uplink.Tc
-		value := int(math.Round(tc)) + 985024
+		// TS 38.133 table 13.2.1-1: below zero, value v holds
+		// [v - 985025, v - 985024) Tc.
+		value := int(math.Floor(gnbRxTx/uplink.Tc)) + 985025
 		answer = &nrppa.MeasurementResponse{
 			TransactionID: req.TransactionID, LMFMeasurementID: req.LMFMeasurementID, RANMeasurementID: 3,
 			TRPs: []nrppa.TRPMeasurement{{TRPID: 1, Results: []nrppa.TRPResult{
@@ -352,15 +369,30 @@ func (f *ntnWorld) post(path, root string, part sbi.Part) {
 	_ = rsp.Body.Close()
 }
 
+// ntnSetup is how a test world differs from the default: a physical link,
+// 15 m of range noise, the default range instant.
+type ntnSetup struct {
+	instant  string
+	emulator bool
+	noiseM   float64
+}
+
 // newNTNService starts the world 10 s after the epoch.
 func newNTNService(t *testing.T, minSpan string, step time.Duration) (*Service, *httptest.Server, *ntnWorld) {
 	t.Helper()
-	c, err := config.Parse([]byte(strings.Replace(ntnConfigYAML, "%SPAN%", minSpan, 1)))
+	return newNTNWorld(t, minSpan, step, ntnSetup{noiseM: 15})
+}
+
+func newNTNWorld(t *testing.T, minSpan string, step time.Duration, setup ntnSetup) (*Service, *httptest.Server, *ntnWorld) {
+	t.Helper()
+	yml := strings.Replace(ntnConfigYAML, "%SPAN%", minSpan, 1)
+	yml = strings.Replace(yml, "%INSTANT%", setup.instant, 1)
+	c, err := config.Parse([]byte(yml))
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := &ntnWorld{
-		t: t, clock: ntnEpoch.Add(10 * time.Second), step: step, rng: rand.New(rand.NewPCG(7, 8)), noiseM: 15, ueSeq: map[string]int{},
+		t: t, clock: ntnEpoch.Add(10 * time.Second), step: step, rng: rand.New(rand.NewPCG(7, 8)), noiseM: setup.noiseM, emulator: setup.emulator, ueSeq: map[string]int{},
 		sfn0: float64(ntnEpoch.Add(-1234*time.Millisecond).UnixNano()) / 1e9,
 	}
 	amfServer := httptest.NewServer(http.HandlerFunc(f.handler))
@@ -396,7 +428,8 @@ func TestNTNMultiRTTOverAPass(t *testing.T) {
 	}
 	lat := get(body, "locationEstimate", "point", "lat").(float64)
 	lon := get(body, "locationEstimate", "point", "lon").(float64)
-	if d := ntn.Geodetic(lat, lon, 0).Sub(ntn.Geodetic(90, 0, 0)).Norm(); d > 300 {
+	// 15 m of noise on about 75 rounds over the pass.
+	if d := ntn.Geodetic(lat, lon, 0).Sub(ntn.Geodetic(90, 0, 0)).Norm(); d > 60 {
 		t.Errorf("estimate %.0f m from the UE", d)
 	}
 	f.mu.Lock()
@@ -409,6 +442,60 @@ func TestNTNMultiRTTOverAPass(t *testing.T) {
 	}
 	if s.Sessions().Len() != 0 {
 		t.Error("session left open")
+	}
+}
+
+// Exact round trips give the UE to the reporting step, when the range is
+// placed where the link puts it: the midpoint of the two legs for a real
+// link, UL subframe j for the rfsim emulator. Placed at j, a real link's
+// ranges are off by up to the range rate times half the round trip, and
+// the fix moves by tens of metres.
+func TestNTNRangeInstant(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		setup    ntnSetup
+		min, max float64
+	}{
+		{"physical link, midpoint", ntnSetup{}, 0, 0.5},
+		{"emulator, uplink", ntnSetup{instant: "uplink", emulator: true}, 0, 0.5},
+		{"physical link placed at uplink", ntnSetup{instant: "uplink"}, 10, 1e4},
+		{"emulator placed at midpoint", ntnSetup{instant: "midpoint", emulator: true}, 10, 1e4},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, srv, _ := newNTNWorld(t, "600", 8*time.Second, c.setup)
+			status, body := post(t, srv.URL+DetermineLocation, sbi.ContentJSON, ntnInput(t, 1000, "corr-exact"))
+			if status != http.StatusOK {
+				t.Fatalf("%d %v", status, body)
+			}
+			if got := methods(body); len(got) != 1 || !strings.HasPrefix(got[0], "MULTI-RTT/SUCCESS") {
+				t.Fatalf("methods %v", got)
+			}
+			lat := get(body, "locationEstimate", "point", "lat").(float64)
+			lon := get(body, "locationEstimate", "point", "lon").(float64)
+			d := ntn.Geodetic(lat, lon, 0).Sub(ntn.Geodetic(90, 0, 0)).Norm()
+			t.Logf("%.2f m from the UE", d)
+			if d < c.min || d > c.max {
+				t.Errorf("estimate %.2f m from the UE, want %g to %g", d, c.min, c.max)
+			}
+		})
+	}
+}
+
+func TestRoundInstant(t *testing.T) {
+	dl := time.Date(2026, 11, 11, 18, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		sat  config.Satellite
+		want time.Duration
+	}{
+		{config.Satellite{}, 9 * time.Millisecond},
+		{config.Satellite{RangeInstant: config.RangeAtMidpoint}, 9 * time.Millisecond},
+		{config.Satellite{RangeInstant: config.RangeAtUplink}, 18 * time.Millisecond},
+		{config.Satellite{RangeInstant: config.RangeAtUplink, TimeOffsetUs: 1600}, 19600 * time.Microsecond},
+		{config.Satellite{TimeOffsetUs: -250.5}, 8749500 * time.Nanosecond},
+	} {
+		if got := roundInstant(dl, 18, &c.sat).Sub(dl); got != c.want {
+			t.Errorf("%+v: %v, want %v", c.sat, got, c.want)
+		}
 	}
 }
 
@@ -497,5 +584,23 @@ func TestFrameTimeResolvesTheSFNCycle(t *testing.T) {
 	at = frameTime(sfn0, 432, 5, 15, now.Add(3*10240*time.Millisecond))
 	if d := math.Abs(float64(at.UnixNano())/1e9 - (sfn0 + 3*10.24 + 4.325)); d > 1e-6 {
 		t.Errorf("%v off by %v s", at, d)
+	}
+	// A measurement reported 9 s late, or seen 0.8 s early on a gNB clock
+	// that runs ahead, is still placed in its own cycle; at 30 kHz a slot is
+	// 0.5 ms.
+	measured := sfn0 + 5*10.24 + 7.005
+	for _, c := range []struct {
+		age float64
+		scs int
+	}{{0.2, 15}, {6, 15}, {9.0, 15}, {-0.8, 15}, {3, 30}} {
+		slot, want := 5, measured
+		if c.scs == 30 {
+			slot, want = 10, measured
+		}
+		nowAt := time.Unix(0, int64((measured+c.age)*1e9))
+		at := frameTime(sfn0, 700, slot, c.scs, nowAt)
+		if d := math.Abs(float64(at.UnixNano())/1e9 - want); d > 1e-6 {
+			t.Errorf("age %v s at %d kHz: off by %v s", c.age, c.scs, d)
+		}
 	}
 }

@@ -132,7 +132,7 @@ spec:
         runAsUser: 65532
       containers:
         - name: lmf
-          image: tossi/lmf:phase6b
+          image: tossi/lmf:phase6d
           imagePullPolicy: IfNotPresent
           args: ["-cfg", "/etc/lmf/lmfcfg.yaml"]
           ports:

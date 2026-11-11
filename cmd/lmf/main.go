@@ -88,9 +88,16 @@ func run(cfgPath string) error {
 	service.Unsubscribe(unsubscribe)
 	cancelUnsubscribe()
 	<-registered // deregisters from the NRF
-	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// Requests in progress get the grace period. A connection that has sent
+	// nothing yet counts as busy for its first 5 s (net/http), so the grace
+	// is longer than that; what is still open after it is closed.
+	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return server.Shutdown(shutdown)
+	if err := server.Shutdown(shutdown); err != nil {
+		log.Warn("connections still open at shutdown, closed", "err", err)
+		return server.Close()
+	}
+	return nil
 }
 
 func newLogger(level string) *slog.Logger {

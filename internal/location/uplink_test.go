@@ -241,7 +241,9 @@ func (f *uplinkAmf) measure(node string, req *nrppa.MeasurementRequest) *nrppa.M
 				}
 				d := math.Hypot(metres(t.lat, t.lon, f.ueLat, f.ueLon), t.height) + f.noiseM*f.rng.NormFloat64()
 				tc := (roundOffset + t.offsetNs*1e-9 + d/299792458.0) / uplink.Tc
-				value := (int(math.Round(tc))+985024-1)>>0 + 1
+				// TS 38.133 table 13.1.1-1, above zero: value v holds
+				// (v - 985025, v - 985024] Tc.
+				value := int(math.Ceil(tc)) + 985024
 				resp.TRPs = append(resp.TRPs, nrppa.TRPMeasurement{TRPID: id, Results: []nrppa.TRPResult{
 					{Type: nrppa.MeasULRTOA, RTOA: &nrppa.TimingReport{K: 0, Value: value}, SFN: 1, Slot: 2, SCS: 15},
 				}})

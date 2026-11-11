@@ -424,8 +424,18 @@ func (r *Reader) SmallNumber() uint64 {
 	if !r.Bit() {
 		return r.Bits(6)
 	}
-	return uint64(r.SemiConstrained(0))
+	n := r.SemiConstrained(0)
+	// An index or bitmap length: no valid PDU comes near this, and a value
+	// past it would overflow an int.
+	if n < 0 || n > maxSmallNumber {
+		r.fail(fmt.Errorf("%w: normally small number %d", ErrRange, n))
+		return 0
+	}
+	return uint64(n)
 }
+
+// maxSmallNumber bounds normally small non-negative whole numbers read.
+const maxSmallNumber = 1 << 16
 
 // Enumerated reads an enumeration index. Extension values come back as
 // root + their extension index.
@@ -480,6 +490,13 @@ func (r *Reader) SkipExtensions(present bool) {
 		return
 	}
 	n := int(r.SmallNumber()) + 1
+	if r.err != nil {
+		return
+	}
+	if r.Remaining() < uint(n) {
+		r.fail(ErrShort)
+		return
+	}
 	count := 0
 	for range n {
 		if r.Bit() {
@@ -487,6 +504,8 @@ func (r *Reader) SkipExtensions(present bool) {
 		}
 	}
 	for range count {
-		r.OpenType()
+		if r.OpenType(); r.err != nil {
+			return
+		}
 	}
 }

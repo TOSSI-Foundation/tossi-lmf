@@ -52,7 +52,7 @@ var (
 // Solver parameters.
 const (
 	defaultSigma   = 30.0   // m, when a range has none
-	maxIterations  = 50     // Gauss-Newton steps per start
+	maxIterations  = 200    // damped Gauss-Newton steps per start
 	stepTolerance  = 0.01   // m
 	distinctFix    = 2000.0 // m: fixes closer than this are one
 	ambiguityRatio = 3.0    // an alternative whose RMS is within this factor makes the fix ambiguous
@@ -94,29 +94,40 @@ func Solve(ranges []Range, h float64, starts ...[2]float64) (Solution, error) {
 			all = append(all, [2]float64{lat, lon})
 		}
 	}
-	var fixes []Fix
-	for _, s := range all {
-		f, ok := gaussNewton(ranges, h, s[0], s[1])
+	var fixes, open []Fix // converged; stopped short of a minimum
+	try := func(lat, lon float64) {
+		f, ok := gaussNewton(ranges, h, lat, lon)
 		if !ok {
-			continue
+			if f.RMS > 0 {
+				open = append(open, f)
+			}
+			return
 		}
-		dup := false
 		for i := range fixes {
 			if surfaceDistance(fixes[i], f) < distinctFix {
-				dup = true
 				if f.RMS < fixes[i].RMS {
 					fixes[i] = f
 				}
+				return
 			}
 		}
-		if !dup {
-			fixes = append(fixes, f)
-		}
+		fixes = append(fixes, f)
+	}
+	for _, s := range all {
+		try(s[0], s[1])
 	}
 	if len(fixes) == 0 {
 		return Solution{}, ErrNoConvergence
 	}
 	slices.SortFunc(fixes, func(a, b Fix) int { return cmpFloat(a.RMS, b.RMS) })
+	// One pass fits the mirror image of the UE across the ground track
+	// nearly as well until the pass matures: look for it from the mirror of
+	// the best fix too, so that it is not missed when no start lies on its
+	// side.
+	if m, ok := mirror(ranges, fixes[0]); ok {
+		try(m[0], m[1])
+		slices.SortFunc(fixes, func(a, b Fix) int { return cmpFloat(a.RMS, b.RMS) })
+	}
 	sol := Solution{Best: fixes[0]}
 	floor := math.Max(fixes[0].RMS, 1)
 	for _, f := range fixes[1:] {
@@ -124,8 +135,30 @@ func Solve(ranges []Range, h float64, starts ...[2]float64) (Solution, error) {
 			sol.Alternatives = append(sol.Alternatives, f)
 		}
 	}
+	// A start that stopped short of a minimum but already fits about as
+	// well somewhere else is an alternative as much as a converged one.
+	for _, f := range open {
+		if f.RMS <= ambiguityRatio*floor && surfaceDistance(f, fixes[0]) >= distinctFix {
+			sol.Alternatives = append(sol.Alternatives, f)
+		}
+	}
 	sol.Ambiguous = len(sol.Alternatives) > 0
 	return sol, nil
+}
+
+// mirror is the reflection of a fix across the plane of the satellite's
+// track over the ranges (through the Earth's centre), as latitude and
+// longitude.
+func mirror(ranges []Range, f Fix) ([2]float64, bool) {
+	n := ranges[0].Satellite.Cross(ranges[len(ranges)-1].Satellite)
+	if n.Norm() == 0 {
+		return [2]float64{}, false
+	}
+	n = n.Scale(1 / n.Norm())
+	p := Geodetic(f.Latitude, f.Longitude, f.Height)
+	m := p.Sub(n.Scale(2 * p.Dot(n)))
+	lat, lon, _ := ToGeodetic(m)
+	return [2]float64{lat, lon}, true
 }
 
 func cmpFloat(a, b float64) int {
@@ -144,7 +177,10 @@ func surfaceDistance(a, b Fix) float64 {
 
 // gaussNewton solves for the east and north offsets of the UE in the local
 // tangent plane, moving back onto the ellipsoid after every step, which
-// keeps the poles regular.
+// keeps the poles regular. Steps are damped (Levenberg-Marquardt): a step
+// is taken only when it lowers the weighted residual, so a UE close to the
+// ground track, where the across-track direction is nearly singular, does
+// not swing from one side of the track to the other.
 func gaussNewton(ranges []Range, h, lat, lon float64) (Fix, bool) {
 	f := Fix{Height: h, Ranges: len(ranges)}
 	first, last := ranges[0].Time, ranges[0].Time
@@ -157,48 +193,42 @@ func gaussNewton(ranges []Range, h, lat, lon float64) (Fix, bool) {
 		}
 	}
 	f.Span = last.Sub(first)
-	var n [2][2]float64
+	n, b, cost := normalEquations(ranges, h, lat, lon)
+	lambda := 1e-6
 	converged := false
 	for it := range maxIterations {
-		x := Geodetic(lat, lon, h)
-		east, north := enu(lat, lon)
-		var b [2]float64
-		n = [2][2]float64{}
-		for _, r := range ranges {
-			d := r.Satellite.Sub(x)
-			rho := d.Norm()
-			u := d.Scale(1 / rho)
-			w := 1 / math.Pow(sigmaOf(r), 2)
-			// d rho / d east = -u . east
-			j := [2]float64{-u.Dot(east), -u.Dot(north)}
-			res := r.Metres - rho
-			for a := range 2 {
-				b[a] += w * j[a] * res
-				for c := range 2 {
-					n[a][c] += w * j[a] * j[c]
-				}
-			}
+		f.Iterations = it + 1
+		if lambda > 1e12 {
+			// No step lowers the residual: at the minimum to rounding.
+			converged = true
+			break
 		}
-		det := n[0][0]*n[1][1] - n[0][1]*n[1][0]
+		a := [2][2]float64{{n[0][0] * (1 + lambda), n[0][1]}, {n[1][0], n[1][1] * (1 + lambda)}}
+		det := a[0][0]*a[1][1] - a[0][1]*a[1][0]
 		if det <= 0 || math.IsNaN(det) {
 			return f, false
 		}
-		de := (n[1][1]*b[0] - n[0][1]*b[1]) / det
-		dn := (n[0][0]*b[1] - n[1][0]*b[0]) / det
+		de := (a[1][1]*b[0] - a[0][1]*b[1]) / det
+		dn := (a[0][0]*b[1] - a[1][0]*b[0]) / det
 		// Damp steps longer than 500 km: far starts approach in stages.
 		if l := math.Hypot(de, dn); l > 5e5 {
 			de, dn = de*5e5/l, dn*5e5/l
 		}
-		p := x.Add(east.Scale(de)).Add(north.Scale(dn))
-		lat, lon, _ = ToGeodetic(p)
-		f.Iterations = it + 1
-		if math.Hypot(de, dn) < stepTolerance {
+		east, north := enu(lat, lon)
+		p := Geodetic(lat, lon, h).Add(east.Scale(de)).Add(north.Scale(dn))
+		nlat, nlon, _ := ToGeodetic(p)
+		nn, nb, ncost := normalEquations(ranges, h, nlat, nlon)
+		if ncost > cost {
+			lambda *= 10
+			continue
+		}
+		drop := cost - ncost
+		lat, lon, n, b, cost = nlat, nlon, nn, nb, ncost
+		lambda = math.Max(lambda/10, 1e-9)
+		if math.Hypot(de, dn) < stepTolerance || drop <= 1e-12*cost {
 			converged = true
 			break
 		}
-	}
-	if !converged {
-		return f, false
 	}
 	f.Latitude, f.Longitude = lat, lon
 	x := Geodetic(lat, lon, h)
@@ -209,7 +239,32 @@ func gaussNewton(ranges []Range, h, lat, lon float64) (Fix, bool) {
 	}
 	f.RMS = math.Sqrt(sum / float64(len(ranges)))
 	f.SemiMajor, f.SemiMinor, f.Orientation = ellipse(n, f.RMS, ranges)
-	return f, true
+	return f, converged
+}
+
+// normalEquations returns, at a point, the weighted normal matrix J'WJ and
+// right side J'Wr of the ranges in east and north, and the weighted sum of
+// squared residuals.
+func normalEquations(ranges []Range, h, lat, lon float64) (n [2][2]float64, b [2]float64, cost float64) {
+	x := Geodetic(lat, lon, h)
+	east, north := enu(lat, lon)
+	for _, r := range ranges {
+		d := r.Satellite.Sub(x)
+		rho := d.Norm()
+		u := d.Scale(1 / rho)
+		w := 1 / math.Pow(sigmaOf(r), 2)
+		// d rho / d east = -u . east
+		j := [2]float64{-u.Dot(east), -u.Dot(north)}
+		res := r.Metres - rho
+		cost += w * res * res
+		for a := range 2 {
+			b[a] += w * j[a] * res
+			for c := range 2 {
+				n[a][c] += w * j[a] * j[c]
+			}
+		}
+	}
+	return n, b, cost
 }
 
 func sigmaOf(r Range) float64 {

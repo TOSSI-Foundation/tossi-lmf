@@ -271,8 +271,18 @@ func (r *Reader) SmallNumber() uint64 {
 		r.Fail(fmt.Errorf("%w: number of %d octets", ErrRange, n))
 		return 0
 	}
-	return r.Bits(uint(n) * 8)
+	v := r.Bits(uint(n) * 8)
+	// An index or bitmap length: no valid PDU comes near this, and a value
+	// past it would overflow an int.
+	if v > maxSmallNumber {
+		r.Fail(fmt.Errorf("%w: normally small number %d", ErrRange, v))
+		return 0
+	}
+	return v
 }
+
+// maxSmallNumber bounds normally small non-negative whole numbers read.
+const maxSmallNumber = 1 << 16
 
 // Length reads an unconstrained length determinant.
 func (r *Reader) Length() int {

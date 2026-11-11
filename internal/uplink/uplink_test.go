@@ -9,32 +9,34 @@ import (
 	"testing"
 )
 
-// rtoaReport maps a time in Tc to the report value, as a gNB does it with
-// the TS 38.133 table: 0 below -985024 Tc, steps of 2^k Tc, the top value
+// rtoaReport maps a time in Tc to the report value as the TS 38.133 table
+// does: 0 below -985024 Tc; below zero value v holds [low, low+2^k), from
+// zero up (low, low+2^k], with low = (v-1) 2^k - 985024; the top value
 // above +985024 Tc.
 func rtoaReport(tc float64, k int) int {
-	v := int(math.Round(tc))
+	step := float64(int(1) << k)
 	switch {
-	case v < -rtoaHalfRange:
+	case tc < -rtoaHalfRange:
 		return 0
-	case v > rtoaHalfRange:
+	case tc > rtoaHalfRange:
 		return (2*rtoaHalfRange)>>k + 1
-	case v < 0:
-		return (v+rtoaHalfRange)>>k + 1
+	case tc < 0:
+		return int(math.Floor((tc+rtoaHalfRange)/step)) + 1
 	}
-	return (v+rtoaHalfRange-1)>>k + 1
+	return int(math.Ceil((tc + rtoaHalfRange) / step)) // (low, low+step]
 }
 
 func TestRTOASeconds(t *testing.T) {
 	for k := range 6 {
 		step := float64(int(1) << k)
-		for _, tc := range []float64{-985024, -123456.4, -1, 0, 1, 2047, 777777, 985024} {
-			got, ok := RTOASeconds(k, rtoaReport(tc, k))
+		for _, tc := range []float64{-985024, -123456.4, -1, -0.5, 0.25, 1, 2047, 777777, 985024} {
+			v := rtoaReport(tc, k)
+			got, ok := RTOASeconds(k, v)
 			if !ok {
 				t.Fatalf("k %d %v Tc: out of range", k, tc)
 			}
-			if math.Abs(got/Tc-tc) > step {
-				t.Errorf("k %d: %v Tc read back as %v Tc", k, tc, got/Tc)
+			if math.Abs(got/Tc-tc) > step/2+1e-9 {
+				t.Errorf("k %d: %v Tc (value %d) read back as %v Tc", k, tc, v, got/Tc)
 			}
 		}
 		if _, ok := RTOASeconds(k, 0); ok {
@@ -46,6 +48,48 @@ func TestRTOASeconds(t *testing.T) {
 	}
 	if _, ok := RTOASeconds(6, 10); ok {
 		t.Error("k 6 accepted")
+	}
+}
+
+// Rows of tables 13.2.1-1, -2 and -6 (k = 0, 1, 5) next to the zero
+// crossing and at the ends: the value reads back as the interval centre.
+func TestRTOASecondsTableRows(t *testing.T) {
+	for _, c := range []struct {
+		k, value int
+		centre   float64 // Tc
+	}{
+		{0, 1, -985023.5},
+		{0, 2, -985022.5},
+		{0, 985023, -1.5},
+		{0, 985024, -0.5},
+		{0, 985025, 0.5},
+		{0, 985026, 1.5},
+		{0, 1970048, 985023.5},
+		{1, 1, -985023},
+		{1, 492512, -1},
+		{1, 492513, 1},
+		{1, 985024, 985023},
+		{5, 1, -985008},
+		{5, 30782, -16},
+		{5, 30783, 16},
+	} {
+		got, ok := RTOASeconds(c.k, c.value)
+		if !ok || math.Abs(got/Tc-c.centre) > 1e-6 {
+			t.Errorf("k %d value %d: %v Tc, want %v", c.k, c.value, got/Tc, c.centre)
+		}
+	}
+}
+
+// Any time in range, reported and read back, is within half a step.
+func TestRTOASecondsProperty(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	for range 200000 {
+		k := r.IntN(6)
+		tc := (r.Float64()*2 - 1) * rtoaHalfRange
+		got, ok := RTOASeconds(k, rtoaReport(tc, k))
+		if !ok || math.Abs(got/Tc-tc) > float64(int(1)<<k)/2+1e-6 {
+			t.Fatalf("k %d: %v Tc read back as %v Tc", k, tc, got/Tc)
+		}
 	}
 }
 

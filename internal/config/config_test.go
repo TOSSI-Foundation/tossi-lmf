@@ -4,8 +4,10 @@
 package config
 
 import (
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSampleConfigLoads(t *testing.T) {
@@ -73,6 +75,60 @@ func TestInvalidConfigsAreRejected(t *testing.T) {
 		}
 		if want != "field unknown" && !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error %q", want, err)
+		}
+	}
+}
+
+// The OAM satellite file: the testbed's satellite loads with its settings,
+// and each kind of bad entry is named.
+func TestLoadSatellites(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := dir + "/" + name
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	good := write("good.yaml", `satellites:
+- id: 0
+  epoch: 2026-11-11T18:14:00Z
+  position: [0.0, -2826323.2, 6356752.3]
+  velocity: [0.0, 6916.62, 3075.25]
+  rttCalibrationNs: 15.3
+  rangeInstant: uplink
+  timeOffsetUs: 1594
+  cells: [0000066c0]
+- id: 1
+  epoch: 2026-11-11T18:14:00Z
+  position: [0.0, -2826323.2, 6356752.3]
+  velocity: [0.0, 6916.62, 3075.25]
+  cells: [0000066c1]
+`)
+	sats, err := LoadSatellites(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sats) != 2 || sats[0].RangeInstant != RangeAtUplink || sats[0].TimeOffsetUs != 1594 || sats[0].RTTCalibrationNs != 15.3 ||
+		!sats[0].Epoch.Equal(time.Date(2026, 11, 11, 18, 14, 0, 0, time.UTC)) || sats[1].RangeInstant != "" {
+		t.Errorf("%+v", sats)
+	}
+	bad := write("bad.yaml", `satellites:
+- id: 2
+  position: [0, 0, 6000000]
+  rangeInstant: downlink
+  cells: [66c0]
+- id: 3
+  epoch: 2026-11-11T18:14:00Z
+  position: [0.0, -2826323.2, 6356752.3]
+`)
+	_, err = LoadSatellites(bad)
+	if err == nil {
+		t.Fatal("bad file accepted")
+	}
+	for _, want := range []string{"satellite 2: no epoch", "not in orbit", `rangeInstant "downlink"`, `cell "66c0"`, "satellite 3: no cells"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
 		}
 	}
 }

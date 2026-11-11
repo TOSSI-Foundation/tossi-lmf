@@ -132,9 +132,25 @@ type Satellite struct {
 	CommonDelayUs float64 `yaml:"commonDelayUs"`
 	// RTTCalibrationNs is a fixed round trip error of the TRP, nanoseconds.
 	RTTCalibrationNs float64 `yaml:"rttCalibrationNs"`
+	// RangeInstant is the instant a round trip's range belongs to.
+	// "midpoint" (default): halfway between the DL subframe i the UE
+	// measured and the UL subframe j it answered with, which is where the
+	// mean of the two legs of a real link lies. "uplink": at subframe j,
+	// for a channel emulator that applies the whole round trip to the
+	// uplink (OCUDU rfsim).
+	RangeInstant string `yaml:"rangeInstant"`
+	// TimeOffsetUs is added to every round's time: a fixed offset between
+	// the gNB's SFN timing and the ephemeris time, microseconds.
+	TimeOffsetUs float64 `yaml:"timeOffsetUs"`
 	// Cells are the NR cell identities (9 hex digits) the satellite serves.
 	Cells []string `yaml:"cells"`
 }
+
+// Values of Satellite.RangeInstant.
+const (
+	RangeAtMidpoint = "midpoint"
+	RangeAtUplink   = "uplink"
+)
 
 // Defaults of NTN positioning.
 const (
@@ -186,6 +202,11 @@ func (s Satellite) Check() []error {
 	}
 	if r := math.Sqrt(s.Position[0]*s.Position[0] + s.Position[1]*s.Position[1] + s.Position[2]*s.Position[2]); r < 6.4e6 {
 		errs = append(errs, fmt.Errorf("satellite %d: position %.0f m from the Earth's centre is not in orbit", s.ID, r))
+	}
+	switch s.RangeInstant {
+	case "", RangeAtMidpoint, RangeAtUplink:
+	default:
+		errs = append(errs, fmt.Errorf("satellite %d: rangeInstant %q is not %s or %s", s.ID, s.RangeInstant, RangeAtMidpoint, RangeAtUplink))
 	}
 	if len(s.Cells) == 0 {
 		errs = append(errs, fmt.Errorf("satellite %d: no cells", s.ID))
