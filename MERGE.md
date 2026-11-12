@@ -17,10 +17,12 @@ changes on top of the TOSSI Core branches.
 
 ## Order
 
-1. **NRF**: merge `lmf` into `tossi`. Self-contained, with a test (`context/management_data_lmf_test.go`).
-2. **AMF**: merge `lmf-transport` into `tossi`. It builds and its tests pass against the published Tossi-libs (`v0.0.0-20261022130834-3cc709c6dcf3`), so it does not wait for step 4. Unit tests are in `consumer`, `context`, `gmm`, `ngap`, `producer`.
-3. **LMF**: add as `nfs/lmf` (branch `tossi`, like the others). It also builds and tests against the published Tossi-libs. Image: `make image VERSION=<tag>`.
-4. **Tossi-libs** (independent): merge `lmf` into `main`, then bump the Tossi-libs version in `amf`, `lmf` and any other NF that wants the fixes. The gNB ID change (`f3e3c97`) changes how `gNBValue` is written for every NF that uses it (the right-aligned hex of TS 29.571, e.g. gNB ID 411 with 22 bits is `00019b`, was `00066c`); check the NFs that compare gNB IDs (sctplb) before rolling it out. The LMF only uses the gNB ID as an opaque key and works with either.
+1. **Tossi-libs**: merge `lmf` into `main` and publish it, so the NFs can take the new version. The AMF needs it: it writes GlobalRanNodeId in the LPP and NRPPa notifications to the LMF, and without `bbfca23` the JSON carries Go field names (`GNbId`) instead of those of TS 29.571 (`gNbId`, `bitLength`); `producer/callback` `TestNrppaN2InfoNotifyWireFormat` fails then. The gNB ID change (`f3e3c97`) changes how `gNBValue` is written for every NF that uses it (the right-aligned hex of TS 29.571, e.g. gNB ID 411 with 22 bits is `00019b`, was `00066c`); check the NFs that compare gNB IDs (sctplb) when they move to this version. The LMF only uses the gNB ID as an opaque key and works with either.
+2. **NRF**: merge `lmf` into `tossi`. Self-contained, with a test (`context/management_data_lmf_test.go`).
+3. **AMF**: merge `lmf-transport` into `tossi` and bump Tossi-libs to the version of step 1. Unit tests are in `consumer`, `context`, `gmm`, `ngap`, `producer`.
+4. **LMF**: add as `nfs/lmf` (branch `tossi`, like the others) and bump Tossi-libs to the version of step 1 (it builds with the older one too, but then writes GlobalRanNodeId with Go field names). Image: `make image VERSION=<tag>`.
+
+Checked on 2026-11-12: each bundle in the hand-over applied to a fresh clone of the TOSSI Core branch named above, merged without conflicts, and built and passed its tests, the AMF and the LMF against the merged Tossi-libs.
 
 If the TOSSI Core branches moved on since the bases above, rebase onto them; the changes do not touch upstream files beyond those listed in each commit.
 
