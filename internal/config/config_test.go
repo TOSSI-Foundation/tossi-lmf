@@ -79,6 +79,13 @@ func TestInvalidConfigsAreRejected(t *testing.T) {
 	}
 }
 
+func TestSampleSatellitesLoad(t *testing.T) {
+	sats, err := LoadSatellites("../../config/satellites.yaml")
+	if err != nil || len(sats) != 1 || sats[0].RangeInstant != RangeAtMidpoint {
+		t.Fatalf("%+v %v", sats, err)
+	}
+}
+
 // The OAM satellite file: the testbed's satellite loads with its settings,
 // and each kind of bad entry is named.
 func TestLoadSatellites(t *testing.T) {

@@ -42,6 +42,32 @@ positioning:
     pathLossExponent: 3.5
     pathLossAt1mDb: 43.3
     shadowingDb: 8
+  # UL-TDOA and UL-AoA from gNB measurements of the UE's SRS (TS 38.305
+  # clauses 8.13, 8.14). Needs three or more time synchronised TRPs at
+  # surveyed positions for UL-TDOA.
+  uplink:
+    enabled: false
+    minTrps: 3
+    aoa: false
+    granularity: 0          # UL-RTOA reporting step 2^k Tc
+    samples: 1              # measurement rounds per request, combined
+    # ueAltitude: 1.5       # assumed UE altitude (m, WGS 84) for 3D ranges
+  # NR Multi-RTT for UEs served by a satellite (TS 38.305 clause 8.10.1):
+  # one range to the satellite per round, kept per UE across requests until
+  # they cover enough of the pass. The satellite information comes from OAM
+  # (TS 38.305 clause 5.4): a file, read again when it changes, see
+  # satellites.yaml next to this file.
+  ntn:
+    enabled: false
+    satellitesFile: /etc/lmf/ntn/satellites.yaml
+    minRounds: 10
+    minSpanSeconds: 60
+    roundIntervalMs: 1000
+    historySeconds: 900
+    granularity: 0
+    rangeSigma: 30          # m, when the UE reports no timing quality
+    ueAltitude: 0
+    lppResponseSeconds: 8
 
 # Cell ID positioning: one entry per NR cell (TS 38.305 clause 4.3.1).
 cells:

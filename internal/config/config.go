@@ -137,7 +137,7 @@ type Satellite struct {
 	// measured and the UL subframe j it answered with, which is where the
 	// mean of the two legs of a real link lies. "uplink": at subframe j,
 	// for a channel emulator that applies the whole round trip to the
-	// uplink (OCUDU rfsim).
+	// uplink (the OCUDU rfsim channel, for example).
 	RangeInstant string `yaml:"rangeInstant"`
 	// TimeOffsetUs is added to every round's time: a fixed offset between
 	// the gNB's SFN timing and the ephemeris time, microseconds.

@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+#
+# OAM satellite information for NTN positioning (TS 38.305 clause 5.4), one
+# entry per satellite. The LMF reads the file again when it changes, so it
+# can be rewritten for every new ephemeris epoch.
+satellites:
+  - id: 0
+    # Ephemeris as TS 38.331 positionVelocity-r17: ECEF position (m) and
+    # Earth-fixed velocity (m/s) at the epoch (UTC).
+    epoch: 2026-11-11T18:14:00Z
+    position: [0.0, -2826323.2, 6356752.3]
+    velocity: [0.0, 6916.62, 3075.25]
+    # Round trip outside the service link, e.g. the feeder link of a
+    # transparent payload (microseconds).
+    commonDelayUs: 0
+    # Fixed round trip error of the TRP (ns) and fixed offset between the
+    # gNB's SFN timing and the ephemeris time (us), from a calibration run
+    # with a UE at a known position.
+    rttCalibrationNs: 0
+    timeOffsetUs: 0
+    # midpoint (a real link) or uplink (an emulator that puts the whole
+    # round trip on the uplink, such as the OCUDU rfsim channel).
+    rangeInstant: midpoint
+    # NR cell identities (9 hex digits) the satellite carries.
+    cells: ["0000066c0"]
