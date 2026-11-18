@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	stdlog "log"
 	"log/slog"
 	"mime"
 	"net"
@@ -53,8 +54,23 @@ func NewServer(addr string, handler http.Handler, log *slog.Logger) *http.Server
 		Protocols:         protocols,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
-		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		ErrorLog:          stdlog.New(serverErrors{log}, "", 0),
 	}
+}
+
+// serverErrors writes the HTTP server's own error lines at WARN, except a TLS handshake that ends before it starts
+// (EOF): that is a TCP health probe opening and closing the TLS port — Kubernetes' readiness and liveness probes, every
+// 10 s each — and it is DEBUG (live 2026-11-18: 720 WARN lines an hour, nothing else in the LMF's log).
+type serverErrors struct{ log *slog.Logger }
+
+func (w serverErrors) Write(p []byte) (int, error) {
+	msg := strings.TrimSpace(string(p))
+	if strings.Contains(msg, "TLS handshake error") && strings.HasSuffix(msg, ": EOF") {
+		w.log.Debug(msg)
+	} else {
+		w.log.Warn(msg)
+	}
+	return len(p), nil
 }
 
 // ClientTLS returns the client TLS configuration (TLS 1.2 or later, TS 33.210
