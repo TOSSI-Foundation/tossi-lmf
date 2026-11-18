@@ -4,9 +4,9 @@
 FROM golang:1.27.1-bookworm@sha256:648f440f42a0958804efb24df176f806f9d353b41f1c0627f666428e40310f6b AS builder
 
 # TossiCore's Tossi-libs (build context "tossilibs", as for every TossiCore NF): go.mod replaces it with
-# ../../Tossi-libs, so it sits at /go/Tossi-libs next to /go/src/lmf
+# ../tossi-libs, so it sits at /go/src/tossi-libs next to /go/src/lmf
 WORKDIR /go/src/lmf
-COPY --from=tossilibs . /go/Tossi-libs
+COPY --from=tossilibs . /go/src/tossi-libs
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
