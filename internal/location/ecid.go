@@ -10,12 +10,12 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Shiva-Marshall/Tossi-libs/openapi/models"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/amf"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/cellid"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/ecid"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/gad"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/nrppa"
+	"github.com/TOSSI-Foundation/Tossi-libs/openapi/models"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/amf"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/cellid"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/ecid"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/gad"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/nrppa"
 )
 
 // fallbackMargin is kept from the response time for the Cell ID answer

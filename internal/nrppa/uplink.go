@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/Shiva-Marshall/tossi-lmf/internal/aper"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/aper"
 )
 
 // Messages of the uplink positioning procedures (TS 38.455 clauses 8.2.6,

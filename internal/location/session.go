@@ -8,7 +8,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/Shiva-Marshall/Tossi-libs/openapi/models"
+	"github.com/TOSSI-Foundation/Tossi-libs/openapi/models"
 )
 
 // Session is one location session, keyed by the LCS correlation ID the AMF

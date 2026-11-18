@@ -16,14 +16,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Shiva-Marshall/Tossi-libs/openapi/models"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/amf"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/config"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/gad"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/lpp"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/nrppa"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/ntn"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/uplink"
+	"github.com/TOSSI-Foundation/Tossi-libs/openapi/models"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/amf"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/config"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/gad"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/lpp"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/nrppa"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/ntn"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/uplink"
 )
 
 // NR Multi-RTT for network verification of UE location in NTN (TS 38.305
@@ -552,7 +552,7 @@ func (s *Service) lppExchange(ctx context.Context, session *Session, transfer am
 		return nil, err
 	}
 	log := s.log.With("correlationId", session.CorrelationID, "lppTransaction", number)
-	log.Debug("LPP downlink", "body", lpp.Name(body), "sequence", seq, "pdu", fmt.Sprintf("%x", pdu))
+	log.Debug("LPP downlink", "body", lpp.Name(body), "sequence", seq, "bytes", len(pdu)) // never its contents: positioning data
 	if err := s.amf.SendLpp(ctx, transfer, pdu); err != nil && !errors.Is(err, amf.ErrAttemptingToReachUE) {
 		return nil, err
 	}
@@ -565,7 +565,7 @@ func (s *Service) lppExchange(ctx context.Context, session *Session, transfer am
 			return nil, fmt.Errorf("no LPP answer: %w", context.Cause(ctx))
 		case raw := <-session.Lpp():
 			m, err := lpp.Decode(raw)
-			log.Debug("LPP uplink", "pdu", fmt.Sprintf("%x", raw), "body", lppBodyName(m), "err", err)
+			log.Debug("LPP uplink", "body", lppBodyName(m), "bytes", len(raw), "err", err)
 			if m != nil && m.Ack != nil && m.Ack.Requested && m.SequenceNumber != nil {
 				s.sendLPPAck(transfer, *m.SequenceNumber, log)
 			}

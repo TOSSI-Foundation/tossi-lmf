@@ -9,7 +9,7 @@ IMAGE   ?= tossi/lmf:$(VERSION)
 all: build
 
 build:
-	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o bin/lmf ./cmd/lmf
+	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w $(TOSSI_LDFLAGS)" -o bin/lmf ./cmd/lmf
 
 test:
 	go test -race ./...

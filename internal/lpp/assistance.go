@@ -6,7 +6,7 @@ package lpp
 import (
 	"fmt"
 
-	"github.com/Shiva-Marshall/tossi-lmf/internal/uper"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/uper"
 )
 
 // ProvideAssistanceData is a ProvideAssistanceData (clause 6.3.4) with the

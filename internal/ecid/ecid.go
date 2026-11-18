@@ -18,9 +18,9 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/Shiva-Marshall/tossi-lmf/internal/config"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/gad"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/nrppa"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/config"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/gad"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/nrppa"
 )
 
 // Technique names the way an estimate was built, for logs.

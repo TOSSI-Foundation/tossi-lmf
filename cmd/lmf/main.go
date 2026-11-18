@@ -9,6 +9,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	tossilog "github.com/TOSSI-Foundation/Tossi-libs/util/logger"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/logger"
 	"log/slog"
 	"net/http"
 	"os"
@@ -16,11 +18,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Shiva-Marshall/tossi-lmf/internal/amf"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/config"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/location"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/nrf"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/sbi"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/amf"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/config"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/location"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/nrf"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/sbi"
 )
 
 func main() {
@@ -38,7 +40,8 @@ func run(cfgPath string) error {
 		return err
 	}
 	log := newLogger(cfg.Logging.Level)
-	log.Info("starting TOSSI LMF", "nfInstanceId", cfg.NfInstanceID, "lmfId", cfg.LmfID, "apiRoot", cfg.ApiRoot(), "cells", len(cfg.Cells))
+	version, build := tossilog.BuildInfo()
+	log.Info("TossiCore LMF starting", "version", version, "build", build, "nfInstanceId", cfg.NfInstanceID, "lmfId", cfg.LmfID, "apiRoot", cfg.ApiRoot(), "cells", len(cfg.Cells))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -105,5 +108,5 @@ func newLogger(level string) *slog.Logger {
 	if err := l.UnmarshalText([]byte(level)); err != nil {
 		l = slog.LevelInfo
 	}
-	return slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: l}))
+	return logger.New(l) // TossiCore lines, as every TossiCore NF
 }

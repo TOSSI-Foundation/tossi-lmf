@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Shiva-Marshall/Tossi-libs/openapi/models"
+	"github.com/TOSSI-Foundation/Tossi-libs/openapi/models"
 )
 
 // TS 23.032 clause 6.2: r = 10((1.1)^K - 1); the value is rounded up to the

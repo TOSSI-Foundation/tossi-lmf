@@ -6,7 +6,7 @@ package lpp
 import (
 	"fmt"
 
-	"github.com/Shiva-Marshall/tossi-lmf/internal/uper"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/uper"
 )
 
 // NR Multi-RTT in LPP (clause 6.5.12): capabilities, location information

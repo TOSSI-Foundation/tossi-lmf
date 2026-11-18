@@ -8,8 +8,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/Shiva-Marshall/tossi-lmf/internal/config"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/nrppa"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/config"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/nrppa"
 )
 
 const cfgYAML = `

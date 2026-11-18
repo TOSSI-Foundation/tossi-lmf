@@ -13,7 +13,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/Shiva-Marshall/tossi-lmf/internal/uper"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/uper"
 )
 
 // ErrUnsupported means an LPP element the LMF does not decode, in a place

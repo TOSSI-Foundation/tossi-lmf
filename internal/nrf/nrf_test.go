@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Shiva-Marshall/Tossi-libs/openapi/models"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/config"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/sbi"
+	"github.com/TOSSI-Foundation/Tossi-libs/openapi/models"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/config"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/sbi"
 )
 
 const testID = "6f1d2b9a-4c3e-4f7a-9b21-5d8e0c7a1f42"

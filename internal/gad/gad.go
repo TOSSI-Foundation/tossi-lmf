@@ -10,7 +10,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/Shiva-Marshall/Tossi-libs/openapi/models"
+	"github.com/TOSSI-Foundation/Tossi-libs/openapi/models"
 )
 
 // Estimate is a position with its uncertainty, before it is put in a shape.

@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/Shiva-Marshall/tossi-lmf/internal/aper"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/aper"
 )
 
 // Encoders for the gNB side of E-CID. The LMF does not send these messages;

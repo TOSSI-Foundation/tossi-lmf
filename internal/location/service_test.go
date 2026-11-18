@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Shiva-Marshall/Tossi-libs/openapi/models"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/config"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/nrf"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/sbi"
+	"github.com/TOSSI-Foundation/Tossi-libs/openapi/models"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/config"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/nrf"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/sbi"
 )
 
 const (

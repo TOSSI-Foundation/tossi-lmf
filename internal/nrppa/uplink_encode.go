@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/Shiva-Marshall/tossi-lmf/internal/aper"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/aper"
 )
 
 // Encoders for the gNB side of the uplink procedures. The LMF does not send

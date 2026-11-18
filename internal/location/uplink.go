@@ -16,13 +16,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Shiva-Marshall/Tossi-libs/openapi/models"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/amf"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/config"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/gad"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/nrf"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/nrppa"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/uplink"
+	"github.com/TOSSI-Foundation/Tossi-libs/openapi/models"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/amf"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/config"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/gad"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/nrf"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/nrppa"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/uplink"
 )
 
 // Uplink positioning (TS 38.305 clauses 8.13.3 and 8.14.3, TS 23.273 clause

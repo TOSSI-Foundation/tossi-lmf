@@ -18,13 +18,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Shiva-Marshall/Tossi-libs/openapi/models"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/amf"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/config"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/nrf"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/nrppa"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/sbi"
-	"github.com/Shiva-Marshall/tossi-lmf/internal/uplink"
+	"github.com/TOSSI-Foundation/Tossi-libs/openapi/models"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/amf"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/config"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/nrf"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/nrppa"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/sbi"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/uplink"
 )
 
 // Three cells on two gNBs. TRP 2 of gNB 2 gives its own position, TRP 3 of

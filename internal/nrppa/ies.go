@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Shiva-Marshall/tossi-lmf/internal/aper"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/aper"
 )
 
 // PLMN is a PLMN-Identity (TS 38.455 clause 9.2.14, coded as in TS 38.413

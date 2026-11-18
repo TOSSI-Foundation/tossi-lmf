@@ -3,11 +3,15 @@
 
 FROM golang:1.27.1-bookworm@sha256:648f440f42a0958804efb24df176f806f9d353b41f1c0627f666428e40310f6b AS builder
 
-WORKDIR /src/lmf
+# TossiCore's Tossi-libs (build context "tossilibs", as for every TossiCore NF): go.mod replaces it with
+# ../../Tossi-libs, so it sits at /go/Tossi-libs next to /go/src/lmf
+WORKDIR /go/src/lmf
+COPY --from=tossilibs . /go/Tossi-libs
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN make build
+ARG TOSSI_LDFLAGS
+RUN make build TOSSI_LDFLAGS="$TOSSI_LDFLAGS"
 
 FROM alpine:3.24@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b AS lmf
 
@@ -25,7 +29,7 @@ LABEL org.opencontainers.image.source="${VCS_URL}" \
     org.opencontainers.image.vendor="TOSSI" \
     org.opencontainers.image.licenses="Apache-2.0"
 
-COPY --from=builder /src/lmf/bin/lmf /usr/local/bin/lmf
+COPY --from=builder /go/src/lmf/bin/lmf /usr/local/bin/lmf
 COPY config/lmfcfg.yaml /etc/lmf/lmfcfg.yaml
 
 USER 65532:65532

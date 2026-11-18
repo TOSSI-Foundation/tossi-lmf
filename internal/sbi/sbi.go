@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Shiva-Marshall/Tossi-libs/openapi/models"
+	"github.com/TOSSI-Foundation/Tossi-libs/openapi/models"
 )
 
 // Media types of TS 29.500 clause 5.4 and TS 29.502/29.518.

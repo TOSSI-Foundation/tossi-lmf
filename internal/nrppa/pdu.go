@@ -12,7 +12,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/Shiva-Marshall/tossi-lmf/internal/aper"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/aper"
 )
 
 // PDU types of NRPPA-PDU (clause 9.3.2).

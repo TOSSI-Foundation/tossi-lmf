@@ -14,7 +14,7 @@ metadata:
   namespace: aether-5gc
 data:
   lmfcfg.yaml: |
-    nfInstanceId: 6f1d2b9a-4c3e-4f7a-9b21-5d8e0c7a1f42
+    nfInstanceId: ""   # set this LMF's own fixed UUID (uuidgen) before applying
     lmfId: tossi-lmf-1
     nrfUri: https://nrf:29510
     heartbeatSeconds: 60
@@ -36,12 +36,11 @@ data:
         # rSRP (commit ba333fef16). Older builds (a91a0f8e5, the ZMQ test
         # image) crash on sS-RSRP: use [cell-ID, rSRP] with those.
         quantities: [cell-ID, sS-RSRP]
-      # UL-TDOA (TS 38.305 clause 8.13). The lab has one TRP, which runs the
-      # NRPPa procedures end to end but cannot fix a position: a fix needs
-      # minTrps 3 or more time synchronised TRPs.
+      # UL-TDOA (TS 38.305 clause 8.13): needs minTrps 3 or more time
+      # synchronised TRPs at surveyed positions.
       uplink:
-        enabled: true
-        minTrps: 1
+        enabled: false
+        minTrps: 3
         granularity: 0
         samples: 1             # measurement rounds per request, combined
         # ueAltitude: 36.5     # assumed UE altitude (m, WGS 84) for 3D ranges
@@ -51,7 +50,7 @@ data:
       # data in ConfigMap lmf-ntn (ran-test/ntn-oam.sh writes it for every
       # rfsim run, whose epoch changes); the LMF reads it again on change.
       ntn:
-        enabled: true
+        enabled: false
         satellitesFile: /etc/lmf/ntn/satellites.yaml
         minRounds: 10
         minSpanSeconds: 120
@@ -70,30 +69,8 @@ data:
         arfcn: 368500
         # antennaAltitude: 60  # receive antenna altitude (m, WGS 84)
         # rtoaOffsetNs: 0      # TRP timing calibration (tools/rtoa-calibrate.py)
-      - plmn: {mcc: "001", mnc: "01"}
-        # OCUDU LiteOn RU gNB on 192.168.1.117 (ran-test/gnb_liteon_n78_lab_lmf.yml):
-        # gnb_id 412, 22 bit, cell 0. Position is a placeholder until the RU
-        # antenna is surveyed.
-        nrCellId: "000670000"
-        latitude: 52.520100
-        longitude: 13.405000
-        radius: 200
-        pci: 1
-        arfcn: 630048
-      - plmn: {mcc: "001", mnc: "01"}
-        # OCUDU LEO NTN over rfsim on 192.168.1.117 (configs/ntn/leo_nrppa.yml):
-        # gnb_id 411, 30 bit, cell 0. Position is the cell reference point of
-        # the run (north pole, where the rfsim UE sits). The radius is an
-        # assumed LEO beam size. No ssbPowerDbm: the terrestrial path loss
-        # model does not apply to a satellite link.
-        nrCellId: "0000066c0"
-        latitude: 90.0
-        longitude: 0.0
-        radius: 50000
-        pci: 1
-        arfcn: 398064
     logging:
-      level: debug
+      level: info
 ---
 apiVersion: v1
 kind: Service

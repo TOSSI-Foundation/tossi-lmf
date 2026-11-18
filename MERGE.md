@@ -10,7 +10,7 @@ changes on top of the TOSSI Core branches.
 
 | Repository | Branch | Base in TOSSI Core | Commits | What |
 |---|---|---|---|---|
-| `lmf` (new, module `github.com/Shiva-Marshall/tossi-lmf`) | `main` | none | all | the LMF; goes to `nfs/lmf` |
+| `lmf` (new, module `github.com/TOSSI-Foundation/tossi-lmf`) | `main` | none | all | the LMF; goes to `nfs/lmf` |
 | `nfs/amf` | `lmf-transport` | `tossi` at `edcb4bb` | `e9a59f0` Add LMF positioning transport, `1407408` Accept a paged Service Request with nothing pending | the AMF side of LCS: Namf_Location ProvidePositioningInfo to the LMF, LPP over NAS, NRPPa over NGAP, N1N2MessageTransfer, NonUeN2MessageTransfer and the N1/N2 notifications to the LMF |
 | `nfs/nrf` | `lmf` | `tossi` at `16d74f4` | `cb1d569` Keep lmfInfo and notification subscriptions of NF profiles | the NRF dropped `lmfInfo`, so the AMF could not select the LMF by `lmfId` |
 | `Tossi-libs` | `lmf` | `main` at `3d05602` | `bbfca23`, `f67ce1d`, `f3e3c97` | GlobalRanNodeId field names and gNB ID coding of TS 29.571, multipart/related parts in any order |

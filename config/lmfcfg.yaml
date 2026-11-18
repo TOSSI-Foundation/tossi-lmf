@@ -3,9 +3,11 @@
 #
 # TOSSI LMF configuration.
 
-# NF instance ID (UUID v4). Keep it fixed: the AMF uses its 16 octets as the
-# NGAP Routing ID towards the gNB (TS 38.413 clause 9.3.3.13).
-nfInstanceId: 6f1d2b9a-4c3e-4f7a-9b21-5d8e0c7a1f42
+# NF instance ID (UUID). Give each LMF its own fixed one (uuidgen): the AMF uses
+# its 16 octets as the NGAP Routing ID towards the gNB (TS 38.413 clause
+# 9.3.3.13). Empty: a new one at every start, which strands the gNB's answers
+# to requests sent before a restart. (tossi-deploy makes one per server.)
+nfInstanceId: ""
 # LMF identification (lmfInfo.lmfId, TS 29.572).
 lmfId: tossi-lmf-1
 nrfUri: http://nrf:8081

@@ -11,7 +11,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/Shiva-Marshall/tossi-lmf/internal/gad"
+	"github.com/TOSSI-Foundation/tossi-lmf/internal/gad"
 )
 
 // Physical constants.
