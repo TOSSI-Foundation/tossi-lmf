@@ -222,7 +222,7 @@ func (c *Client) Run(ctx context.Context) {
 		switch {
 		case err == nil:
 		case errors.As(err, &remote):
-			// TS 29.510 5.2.2.3.2 answers 404 for an unknown instance; SD-Core
+			// TS 29.510 5.2.2.3.2 answers 404 for an unknown instance; TossiCore
 			// NRFs answer 500. Either way the profile may be gone (another pod
 			// with this instance ID deregistered it), and NFRegister with PUT
 			// is safe to repeat.
@@ -331,7 +331,7 @@ func ServiceApiRoot(profile models.NFProfileDiscovery, name models.ServiceName) 
 
 // absoluteApiPrefix returns apiPrefix when it is an absolute http(s) URI.
 // TS 29.510 clause 6.1.6.2.3 defines apiPrefix as path segments of {apiRoot},
-// but SD-Core based NFs register their whole apiRoot there
+// but TossiCore NFs register their whole apiRoot there
 // ("https://amf:29518"); such a value is taken as the apiRoot.
 func absoluteApiPrefix(prefix string) string {
 	u, err := url.Parse(prefix)

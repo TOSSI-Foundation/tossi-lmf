@@ -173,7 +173,7 @@ func (f *fakeNRF) seen() []string {
 
 // The profile can vanish from the NRF (another pod with the same instance ID
 // deregistered it). TS 29.510 5.2.2.3.2 answers the heartbeat with 404,
-// SD-Core NRFs with 500; the LMF registers again on either.
+// TossiCore NRFs with 500; the LMF registers again on either.
 func TestRegisterHeartbeatReRegisterDeregister(t *testing.T) {
 	for _, status := range []int{http.StatusNotFound, http.StatusInternalServerError} {
 		t.Run(http.StatusText(status), func(t *testing.T) { testReRegister(t, status) })
@@ -264,7 +264,7 @@ func TestServiceApiRootPrefix(t *testing.T) {
 	for prefix, want := range map[string]string{
 		"":                   amfRoot,
 		"/operator/5gc":      amfRoot + "/operator/5gc", // TS 29.501 4.4.1
-		amfRoot:              amfRoot,                   // SD-Core style
+		amfRoot:              amfRoot,                   // TossiCore style
 		amfRoot + "/":        amfRoot,
 		"http://10.0.0.1:80": "http://10.0.0.1:80",
 	} {
