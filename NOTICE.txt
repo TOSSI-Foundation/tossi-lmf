@@ -1,0 +1,8 @@
+TOSSI Core LMF
+Copyright 2026 coRAN LABS Private Limited
+Copyright 2026 TOSSI Foundation
+
+Licensed under the Apache License, Version 2.0 (LICENSE, LICENSES/Apache-2.0.txt).
+
+.golangci.yml is derived from omec-project/amf, Copyright 2025 Intel Corporation,
+licensed under Apache-2.0.
